@@ -5,8 +5,7 @@
     "require": {
         "php": "^8.1",
         "ext-redis": "*",
-        "laravel/framework": "^8.83.29",
-        "laravel/horizon": "~5.22.1"
+        "laravel/framework": "^8.83.29"
     },
     "autoload": {"psr-4": {"Conductor\\": "src/"}},
     "extra": {"laravel": {"providers": ["Conductor\\ConductorServiceProvider"]}},

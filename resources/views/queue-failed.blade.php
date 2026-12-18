@@ -34,7 +34,7 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 <input type="search" placeholder="本页搜索 Job、队列、标签或 ID" aria-label="搜索失败任务" oninput="document.querySelectorAll('tr[data-job]').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(this.value.toLowerCase()))"></header>
 <table><thead><tr><th>Job</th><th>执行耗时</th><th>失败时间</th><th>重试</th></tr></thead><tbody>
 @if ($result === null)
-<tr><td colspan="4">无法读取 Horizon 失败记录，请稍后刷新。</td></tr>
+<tr><td colspan="4">无法读取 Conductor 失败记录，请稍后刷新。</td></tr>
 @else
 @forelse ($result['rows'] as $job)
 <tr data-job><td>
@@ -43,7 +43,7 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 @if ($job['retry'])<p>重试 ID　{{ $job['retry']['id'] ?? '—' }} · {{ $job['retry']['status'] ?? '—' }}</p>@endif
 </details>
 <small>队列 {{ $job['queue'] }}　·　尝试 {{ $job['attempts'] ?? '—' }} 次
-@if ($job['tags'])　·　标签 {{ $job['tags'] }}@endif</small></td>
+</small></td>
 <td>{{ $job['runtime'] === null ? '—' : $job['runtime'].' s' }}</td>
 <td>{{ date('Y-m-d H:i:s', $job['failed']) }}</td>
 <td>

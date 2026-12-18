@@ -10,6 +10,7 @@ return [
     'pod_name' => env('HOSTNAME', gethostname() ?: null),
     'container_name' => env('CONDUCTOR_POOL', 'smart-worker'),
     'pod_uid' => env('POD_UID'),
+    'failed_minutes' => 10080,
     'panel_metrics' => true,
     'max_cost_seconds' => 10,
     'redis_timeout_seconds' => 2,

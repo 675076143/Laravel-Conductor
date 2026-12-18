@@ -41,7 +41,6 @@ $app->instance('config', new Illuminate\Config\Repository([
     ]],
     'view' => ['paths' => [], 'compiled' => sys_get_temp_dir()],
     'session' => ['driver' => 'array', 'lifetime' => 60],
-    'horizon' => ['prefix' => $prefix.'horizon:', 'use' => 'default'],
 ]));
 $app->instance('request', Request::create('/conductor'));
 $app->instance('log', new Psr\Log\NullLogger());
@@ -56,7 +55,6 @@ foreach ([
     Illuminate\View\ViewServiceProvider::class,
     Illuminate\Session\SessionServiceProvider::class,
     Illuminate\Pagination\PaginationServiceProvider::class,
-    Laravel\Horizon\HorizonServiceProvider::class,
     ConductorServiceProvider::class,
 ] as $provider) {
     $app->register($provider);
@@ -64,6 +62,8 @@ foreach ([
 $app->boot();
 $app['router']->getRoutes()->refreshNameLookups();
 (require glob(dirname(__DIR__).'/database/migrations/*.php')[0])->up();
+checkOrder(!class_exists('Laravel\\Horizon\\RedisQueue'), 'Run this suite without Horizon installed');
+$failures = app(\Conductor\Services\QueueFailures::class);
 $q = $app['queue']->connection('redis');
 $redis = $app['redis']->connection();
 $cache = $app['cache'];
@@ -109,19 +109,13 @@ checkOrder(!$q->pop('io'), 'stale ack');
 $x->delete();
 $x->delete();
 $y = take($q, 'order2');
-$y->markAsFailed();
+$y->fail(new RuntimeException('private error detail'));
 $y->delete();
 $independent = take($q, 'order3', 'critical');
 checkOrder(!$count('io:failed'), 'independent failure must not block');
-$retry = new Laravel\Horizon\Jobs\RetryFailedJob($y->getJobId());
-$raw = (new ReflectionMethod($retry, 'preparePayload'))->invoke($retry, Illuminate\Support\Str::uuid(), $y->getRawBody());
-$q->pushRaw($raw, 'io');
-try {
-    $q->pushRaw($raw, 'io');
-    throw new LogicException('duplicate retry');
-} catch (RuntimeException $e) {
-    checkOrder(str_contains($e->getMessage(), 'Ordered job rejected'), 'unexpected error');
-}
+$failedId = $y->payload()['uuid'];
+$retryId = $failures->retry($failedId);
+checkOrder($retryId && $retryId !== $failedId && !$failures->retry($failedId), 'retry once with new UUID');
 checkOrder(!$q->pop('io'), 'manual retry cannot jump ahead of a running successor');
 $independent->delete();
 take($q, 'order2')->delete();
@@ -141,14 +135,14 @@ foreach ([0, 1] as $failureIndex) {
     $head->release(0);
     checkOrder(!$q->pop('critical'), 'release cannot cancel a group');
     $head = take($q, $failureIndex ? 'second' : 'first');
-    $head->markAsFailed();
+    $head->fail(new RuntimeException('private error detail'));
     $head->delete();
     $head->delete();
     checkOrder(!$q->pop('io') && $count('io') === 1 && $count('critical') === 1, 'cancel only same group');
     $next = take($q, 'next1', 'critical');
-    $retry = new Laravel\Horizon\Jobs\RetryFailedJob($head->getJobId());
-    $raw = (new ReflectionMethod($retry, 'preparePayload'))->invoke($retry, Illuminate\Support\Str::uuid(), $head->getRawBody());
-    $q->pushRaw($raw, 'io');
+    $failedId = $head->payload()['uuid'];
+    $retryId = $failures->retry($failedId);
+    checkOrder($retryId && $retryId !== $failedId && !$failures->retry($failedId), 'retry once with new UUID');
     checkOrder(!$q->pop('io') && $count('io') === 4 - $failureIndex, 'restore behind existing groups');
     Conductor::dispatchOrdered(new ExampleTask('later'), 'chain', 'critical');
     $next->delete();
@@ -158,12 +152,13 @@ foreach ([0, 1] as $failureIndex) {
         take($q, 'first')->delete();
     }
     $again = take($q, 'second');
-    $again->markAsFailed();
+    $again->fail(new RuntimeException('private error detail'));
     $again->delete();
     checkOrder(!$q->pop('io') && !$count('io'), 'tail paused again');
     take($q, 'later', 'critical')->delete();
-    $retry = new Laravel\Horizon\Jobs\RetryFailedJob($again->getJobId());
-    $q->pushRaw((new ReflectionMethod($retry, 'preparePayload'))->invoke($retry, Illuminate\Support\Str::uuid(), $again->getRawBody()), 'io');
+    $failedId = $again->payload()['uuid'];
+    $retryId = $failures->retry($failedId);
+    checkOrder($retryId && $retryId !== $failedId && !$failures->retry($failedId), 'retry once with new UUID');
     $second = take($q, 'second');
     checkOrder(!$q->pop('io'), 'third must wait');
     $second->delete();
@@ -214,6 +209,37 @@ try {
 }
 echo "Ordered Redis passed\n";
 
+config(['conductor.panel_metrics' => false]);
+Conductor::dispatch(new ExampleTask('ordinary-failure'), 'io')->delay(0);
+$failed = take($q, 'ordinary-failure');
+$failed->fail(new RuntimeException('private error detail'));
+$failedId = $failed->payload()['uuid'];
+checkOrder($failedId === $failed->getJobId(), 'consistent native job id');
+checkOrder($redis->ttl('conductor:failures:'.$failedId) > 0, 'failure metadata expires');
+$recent = $failures->recent(1);
+checkOrder(in_array($failedId, array_column($recent['rows'], 'id'), true), 'failure captured without metrics');
+checkOrder(!str_contains(json_encode($recent), 'private error detail'), 'redacted failure');
+$newId = $failures->retry($failedId);
+$replayed = take($q, 'ordinary-failure');
+checkOrder($newId && $replayed->payload()['uuid'] === $newId && $replayed->attempts() === 1, 'ordinary retry');
+checkOrder(!$failures->retry($failedId) && !$q->pop('io'), 'no duplicate ordinary retry');
+$replayed->delete();
+$expired = new ExampleTask('expired');
+$q->push($expired, '', 'io');
+$expiredItem = take($q, 'expired');
+$expiredItem->fail(new RuntimeException('expired'));
+$redis->del('conductor:failures:'.$expiredItem->getJobId());
+checkOrder(!$failures->retry($expiredItem->getJobId()) && !$q->pop('io'), 'expired failures cannot be retried');
+config(['conductor.panel_metrics' => true]);
+Conductor::dispatch(new ExampleTask('delayed'), 'io')->delay(45);
+checkOrder(!$q->pop('io'), 'delayed task cannot run early');
+Illuminate\Support\Carbon::setTestNow(now()->addMinute());
+$delayed = take($q, 'delayed');
+$observation = $delayed->payload()['queue_observation'];
+checkOrder($observation['ready_at_ms'] >= $observation['first_enqueued_at_ms'] + 44000, 'delay timestamps');
+$delayed->delete();
+Illuminate\Support\Carbon::setTestNow();
+
 $cache->forget('conductor:decision:'.ExampleTask::class);
 Conductor::dispatch(new ExampleTask('ordinary'));
 $item = take($q, 'ordinary', 'smart-default');
@@ -230,6 +256,10 @@ checkOrder(($report['routes'][ExampleTask::class]['redis / smart-default']['auto
 $app['events']->dispatch(new Illuminate\Queue\Events\Looping('redis', 'smart-default'));
 $batch = Conductor::batch([new ExampleTask('first'), new ExampleTask('second')])->finally(static function () {});
 checkOrder($batch->options['queue'] === 'smart-default' && count($batch->options['finally']) === 1, 'batch');
+$q->bulk($batch->jobs->all(), '', $batch->options['queue']);
+take($q, 'first', 'smart-default')->delete();
+take($q, 'second', 'smart-default')->delete();
+checkOrder(!$q->pop('smart-default'), 'batch members published once');
 $metrics = new MetricsController();
 checkOrder($metrics()->status() === 503, 'no snapshot');
 $command = $app->make(\Conductor\Console\ObserveQueueSnapshot::class);
@@ -246,6 +276,10 @@ foreach (['', '/routing', '/profiles', '/failed'] as $path) {
     $request = Request::create('/conductor'.$path);
     $app->instance('request', $request);
     $response = $app['router']->dispatch($request);
+    if ($path === '/failed') {
+        checkOrder(str_contains($response->getContent(), 'RuntimeException')
+            && !str_contains($response->getContent(), 'private error detail'), 'redacted failure page');
+    }
     checkOrder($response->status() === 200 && str_contains($response->getContent(), '</html>'), 'dashboard '.$path);
 }
 $snapshot['time'] -= 100;

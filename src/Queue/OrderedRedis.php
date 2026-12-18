@@ -64,7 +64,7 @@ for i = firstWaiting, #ARGV do
     redis.call('rpush', KEYS[2], ARGV[i])
     redis.call('hincrby', KEYS[3], KEYS[i+2], 1)
 end
--- The original submissions already emitted JobPushed. Restore their raw payloads.
+-- The original submissions already recorded enqueue metrics. Restore their raw payloads.
 for _, step in ipairs(tail) do
     redis.call('rpush', KEYS[2], step[2])
     redis.call('hincrby', KEYS[3], step[1], 1)
@@ -87,7 +87,7 @@ LUA, count($keys), ...[...$keys, ...$args]);
             $keys[] = 'queues:'.$name.':notify';
         }
 
-        $retention = max(1, (int) config('horizon.trim.failed', 10080)) * 60;
+        $retention = \Conductor\Services\QueueFailures::retention();
         $args = [$id, $reserved, (int) $failed, json_encode($targets), $group ?? '', $retention];
         $result = $this->redis->eval(<<<'LUA'
 if redis.call('get', KEYS[1]) ~= ARGV[1] or not redis.call('zscore', KEYS[4], ARGV[2]) then return 0 end

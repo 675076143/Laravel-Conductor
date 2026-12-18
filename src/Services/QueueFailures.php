@@ -2,71 +2,141 @@
 
 namespace Conductor\Services;
 
+use Conductor\Queue\ObservedRedisQueue;
 use Illuminate\Contracts\Queue\Factory;
-use Laravel\Horizon\Contracts\JobRepository;
-use Laravel\Horizon\Jobs\RetryFailedJob;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Jobs\RedisJob;
+use Illuminate\Support\Str;
 
 final class QueueFailures
 {
-    public function __construct(private JobRepository $jobs, private Factory $queues) {}
+    private const INDEX = 'conductor:failures';
 
-    /** Horizon 5.x lists 50 jobs at a time. Never pass the serialized command or stack trace to Blade. */
+    public function __construct(private Factory $queues) {}
+
+    private function driver(): ObservedRedisQueue
+    {
+        return $this->queues->connection('redis');
+    }
+
+    public static function retention(): int
+    {
+        return max(1, (int) config('conductor.failed_minutes', 10080)) * 60;
+    }
+
+    private function key(string $id): string
+    {
+        return self::INDEX.':'.$id;
+    }
+
+    /** Keep the replay payload separate from the metadata read by the dashboard. */
+    public function capture(JobFailed $event): void
+    {
+        $job = $event->job;
+        if (!$job instanceof RedisJob || $event->connectionName !== 'redis') {
+            return;
+        }
+        $payload = $job->payload();
+        $id = $payload['uuid'] ?? null;
+        if (!$id || !Str::isUuid($id)) {
+            return;
+        }
+        $name = $payload['data']['commandName'] ?? $payload['displayName'] ?? 'Job';
+        $command = $payload['queue_observation']['command'] ?? '';
+        $short = is_string($command) && preg_match('/^[a-zA-Z][a-zA-Z0-9_:.-]{0,119}$/D', $command)
+            ? $command : class_basename($name);
+        $runtime = QueueJobContext::metrics(spl_object_id($job))['runtime_ms'];
+        $now = microtime(true);
+        $row = [
+            'id' => $id, 'name' => $name, 'short' => $short, 'queue' => $job->getQueue(),
+            'connection' => 'redis', 'attempts' => $job->attempts(), 'failed' => (int) $now,
+            'runtime' => $runtime === null ? null : round($runtime / 1000, 2),
+            'error' => get_class($event->exception), 'until' => $payload['retryUntil'] ?? null,
+        ];
+        $ttl = self::retention();
+        $this->driver()->getConnection()->eval(<<<'LUA'
+if redis.call('exists', KEYS[2]) == 1 then return 0 end
+redis.call('hset', KEYS[2], 'meta', ARGV[1], 'payload', ARGV[2])
+redis.call('expire', KEYS[2], ARGV[3])
+redis.call('zremrangebyscore', KEYS[1], '-inf', ARGV[4])
+redis.call('zadd', KEYS[1], ARGV[5], ARGV[6])
+redis.call('expire', KEYS[1], ARGV[3])
+return 1
+LUA, 2, self::INDEX, $this->key($id), json_encode($row, JSON_THROW_ON_ERROR),
+            $job->getRawBody(), $ttl, $now - $ttl, $now, $id);
+    }
+
     public function recent(int $page): array
     {
+        $redis = $this->driver()->getConnection();
+        $ids = $redis->zrevrangebyscore(self::INDEX, '+inf', '('.(microtime(true) - self::retention()),
+            ['limit' => [(max(1, $page) - 1) * 50, 51]]);
+        if (!$ids) {
+            return ['rows' => [], 'more' => false];
+        }
+        $records = $redis->pipeline(function ($pipe) use ($ids) {
+            foreach (array_slice($ids, 0, 50) as $id) {
+                $pipe->hmget($this->key($id), ['meta', 'retry', 'status']);
+            }
+        });
         $rows = [];
-        foreach ($this->jobs->getFailed(($page - 1) * 50 - 1) as $job) {
-            if ($job->status !== 'failed') {
+        foreach ($records as $record) {
+            if (empty($record['meta'])) {
                 continue;
             }
-            $payload = json_decode($job->payload, true) ?: [];
-            $name = $job->name;
-            $command = $payload['queue_observation']['command'] ?? null;
-            $short = class_basename($name);
-            if (is_string($command) && preg_match('/^[a-zA-Z][a-zA-Z0-9_:.-]{0,119}$/D', $command)) {
-                $short = $command;
-            }
-            $tags = array_filter((array) ($payload['tags'] ?? []), static fn ($tag) =>
-                is_string($tag) && preg_match('/^[a-zA-Z0-9_:.\\\\-]{1,120}$/D', $tag));
-            $history = json_decode($job->retried_by ?? '[]', true) ?: [];
-            $last = end($history);
-            preg_match('/^([a-zA-Z0-9_\\\\]+)/', $job->exception ?? '', $error);
-            $rows[] = [
-                'id' => $job->id, 'name' => $name, 'short' => $short, 'queue' => $job->queue,
-                'connection' => $job->connection, 'attempts' => $payload['attempts'] ?? null,
-                'tags' => implode(', ', $tags), 'failed' => (int) $job->failed_at,
-                'runtime' => is_numeric($job->reserved_at) && $job->failed_at >= $job->reserved_at
-                    ? round($job->failed_at - $job->reserved_at, 2) : null,
-                'error' => $error[1] ?? '—', 'retry' => $last ?: null,
-                'eligible' => !$history && $this->eligible($job, $payload),
-            ];
+            $row = json_decode($record['meta'], true, 512, JSON_THROW_ON_ERROR);
+            $retry = $record['retry'];
+            $row['retry'] = $retry ? ['id' => $retry, 'status' => $record['status']] : null;
+            $row['eligible'] = !$retry && $this->eligible($row);
+            $rows[] = $row;
         }
-        return ['rows' => $rows, 'more' => $this->jobs->totalFailed() > $page * 50];
+        return ['rows' => $rows, 'more' => count($ids) > 50];
     }
 
-    private function eligible(object $job, array $payload): bool
+    private function eligible(array $row): bool
     {
-        return $job->status === 'failed' && ($payload['uuid'] ?? $payload['id'] ?? null) === $job->id
-            && ($job->queue ?? '') !== '' && (config('queue.connections')[$job->connection]['driver'] ?? null) === 'redis';
+        return !empty($row['queue']) && (!$row['until'] || $row['until'] > time());
     }
 
-    /** Only the failed ID comes from the browser. Horizon reconstructs the payload and links the new UUID. */
+    /** Claim before the push. A lost acknowledgement leaves a visible, non-replayable claim. */
     public function retry(string $id): ?string
     {
-        $job = $this->jobs->findFailed($id);
-        if (!$job || !$this->eligible($job, json_decode($job->payload, true) ?: [])
-            || !empty(json_decode($job->retried_by ?? '[]', true))) {
+        if (!Str::isUuid($id)) {
             return null;
         }
-        // Leave a guard on ambiguous push/ack errors to avoid blindly duplicating business actions.
-        if (!cache()->store('redis')->add('conductor:panel:retry:' . hash('sha256', $id), 1, 600)) {
+        $driver = $this->driver();
+        $redis = $driver->getConnection();
+        $key = $this->key($id);
+        $record = $redis->hgetall($key);
+        if (empty($record['payload']) || isset($record['retry'])) {
             return null;
         }
-        (new RetryFailedJob($id))->handle($this->queues, $this->jobs);
-        $history = json_decode($this->jobs->findFailed($id)->retried_by ?? '[]', true) ?: [];
-        $latest = end($history);
-        if (empty($latest['id'])) {
-            throw new \RuntimeException('Missing retry reference');
+        $row = json_decode($record['meta'], true, 512, JSON_THROW_ON_ERROR);
+        $payload = json_decode($record['payload'], false, 512, JSON_THROW_ON_ERROR);
+        if ($payload->uuid !== $id || !$this->eligible($row)) {
+            return null;
         }
-        return $latest['id'];
+        $next = (string) Str::uuid();
+        $payload->retry_of = $id;
+        $payload->uuid = $payload->id = $next;
+        $payload->attempts = 0;
+        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+        $claimed = $redis->eval(<<<'LUA'
+if redis.call('hexists', KEYS[1], 'payload') == 0 or redis.call('hexists', KEYS[1], 'retry') == 1 then return 0 end
+redis.call('hset', KEYS[1], 'retry', ARGV[1], 'status', '待核实')
+return 1
+LUA, 1, $key, $next);
+        if (!$claimed) {
+            return null;
+        }
+        $driver->pushRaw($raw, $row['queue']);
+        $redis->eval(<<<'LUA'
+if redis.call('hget', KEYS[1], 'retry') == ARGV[1] then
+    redis.call('hset', KEYS[1], 'status', '已入队')
+    redis.call('hdel', KEYS[1], 'payload')
+end
+return 1
+LUA, 1, $key, $next);
+        return $next;
     }
 }

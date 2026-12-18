@@ -11,7 +11,7 @@ use Illuminate\Queue\Queue;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
-use Laravel\Horizon\Connectors\RedisConnector;
+use Illuminate\Queue\Connectors\RedisConnector;
 
 final class ConductorServiceProvider extends ServiceProvider
 {
@@ -43,7 +43,7 @@ final class ConductorServiceProvider extends ServiceProvider
             });
         }
 
-        // Install after Horizon registers its Redis connector. Do not replace an active queue instance.
+        // Install after the framework registers the Redis connector. Do not replace an active queue instance.
         $this->app->booted(function () {
             $this->callAfterResolving(QueueManager::class, static function (QueueManager $manager, $app) {
                 $manager->addConnector('redis', static fn () => new class($app['redis']) extends RedisConnector {

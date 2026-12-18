@@ -8,13 +8,19 @@ use Conductor\Conductor;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Events\CallQueuedListener;
 use Illuminate\Support\Carbon;
-use Laravel\Horizon\Events\JobPushed;
-use Laravel\Horizon\Events\JobReleased;
-use Laravel\Horizon\JobPayload;
-use Laravel\Horizon\RedisQueue;
+use Illuminate\Queue\RedisQueue;
+use Conductor\QueueObserver;
 
 class ObservedRedisQueue extends RedisQueue
 {
+    // Share one identifier across native JobQueued events, the FIFO and the retry panel.
+    protected function createPayloadArray($job, $queue, $data = '')
+    {
+        $payload = parent::createPayloadArray($job, $queue, $data);
+        $payload['id'] = $payload['uuid'] ?? $payload['id'];
+        return $payload;
+    }
+
     public function push($job, $data = '', $queue = null)
     {
         return parent::push($job, $data, $this->smartQueue($job, $queue));
@@ -51,8 +57,8 @@ class ObservedRedisQueue extends RedisQueue
             $data->ordered_key = $digest;
             $data->ordered_queue = $queue;
             $data->ordered_group = $group;
-            $payload = (new JobPayload(json_encode($data, JSON_THROW_ON_ERROR)))->prepare($job);
-            $entries[] = ['queue' => $this->getQueue($queue), 'payload' => $payload->value, 'id' => $data->uuid];
+            $payload = json_encode($data, JSON_THROW_ON_ERROR);
+            $entries[] = ['queue' => $this->getQueue($queue), 'payload' => $payload, 'id' => $data->uuid];
         }
 
         $push = function () use ($entries, $digest, $jobs) {
@@ -61,7 +67,7 @@ class ObservedRedisQueue extends RedisQueue
             }
             (new OrderedRedis($this->getConnection(), $digest))->enqueue($entries);
             foreach ($entries as $i => $entry) {
-                $this->event($entry['queue'], new JobPushed($entry['payload']));
+                $this->observe($entry['queue'], $entry['payload']);
                 $this->raiseJobQueuedEvent($entry['id'], $jobs[$i]);
             }
         };
@@ -81,8 +87,15 @@ class ObservedRedisQueue extends RedisQueue
 
         $key = $this->getQueue($queue);
         $fifo = new OrderedRedis($this->getConnection(), $data['ordered_key']);
-        if ($fifo->finish($key, $data['uuid'], $job->getReservedJob(), $job->hasFailed(), $data['ordered_group'] ?? null)) {
-            $this->event($key, new \Laravel\Horizon\Events\JobDeleted($job, $job->getReservedJob()));
+        $fifo->finish($key, $data['uuid'], $job->getReservedJob(), $job->hasFailed(), $data['ordered_group'] ?? null);
+    }
+
+    private function observe(string $key, string $payload, bool $released = false): void
+    {
+        try {
+            app(QueueObserver::class)->redis($this->getConnectionName(), substr($key, strlen('queues:')), $payload, $released);
+        } catch (\Throwable) {
+            // A reporting outage must not make the producer retry a successful write.
         }
     }
 
@@ -91,7 +104,9 @@ class ObservedRedisQueue extends RedisQueue
     {
         $payload = $this->withTiming($payload);
         if (!str_contains($payload, '"ordered_key"') || !isset(json_decode($payload)->ordered_key)) {
-            return parent::pushRaw($payload, $queue, $options);
+            $id = parent::pushRaw($payload, $queue, $options);
+            $this->observe($this->getQueue($queue), $payload);
+            return $id;
         }
 
         $data = json_decode($payload, false, 512, JSON_THROW_ON_ERROR);
@@ -103,7 +118,7 @@ class ObservedRedisQueue extends RedisQueue
         $key = $this->getQueue($queue);
         $fifo = new OrderedRedis($this->getConnection(), $data->ordered_key);
         $fifo->enqueue([['queue' => $key, 'payload' => $payload, 'id' => $data->uuid]], $data->retry_of ?? $data->uuid);
-        $this->event($key, new JobPushed($payload));
+        $this->observe($key, $payload);
 
         return $data->uuid;
     }
@@ -112,13 +127,13 @@ class ObservedRedisQueue extends RedisQueue
     public function later($delay, $job, $data = '', $queue = null)
     {
         $queue = $this->smartQueue($job, $queue);
-        $payload = (new JobPayload($this->createPayload($job, $queue, $data)))->prepare($job)->value;
+        $payload = $this->createPayload($job, $queue, $data);
 
         return $this->enqueueUsing($job, $payload, $queue, $delay, function ($payload, $queue, $delay) {
             $availableAt = $this->availableAt($delay);
             $payload = $this->withTiming($payload, $availableAt);
             $id = $this->laterRaw(Carbon::createFromTimestampUTC($availableAt), $payload, $queue);
-            $this->event($this->getQueue($queue), new JobPushed($payload));
+            $this->observe($this->getQueue($queue), $payload);
 
             return $id;
         });
@@ -139,7 +154,7 @@ return true
 LUA, 2, $queue.':delayed', $queue.':reserved', $reserved, $availableAt, $payload);
 
         if ($released) {
-            $this->event($queue, new JobReleased($payload));
+            $this->observe($queue, $payload, true);
         }
     }
 

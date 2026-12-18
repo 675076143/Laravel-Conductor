@@ -91,7 +91,7 @@ final class QueuePanelController
             logger()->info('conductor.retry', $audit + ['retry_id' => $retryId]);
         } catch (\Throwable $error) {
             logger()->warning('conductor.retry_unknown', $audit);
-            $message = '无法确认重试结果，请核对 Horizon 重试记录，避免重复执行。';
+            $message = '无法确认重试结果，请核对 Conductor 重试记录，避免重复执行。';
         }
         return redirect()->route('conductor.failed', ['page' => max(1, (int) $request->input('page', 1))])
             ->with('queue_retry_status', $message);

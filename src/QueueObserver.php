@@ -6,7 +6,7 @@ use Conductor\Services\QueueFleet;
 use Conductor\Services\QueueJobContext as Context;
 use Conductor\Services\QueuePanelMetrics;
 use Illuminate\Queue\Events\{JobProcessing, JobProcessed, JobFailed, JobExceptionOccurred, Looping};
-use Laravel\Horizon\Events\{JobPushed, JobReleased};
+use Conductor\Services\QueueFailures;
 
 final class QueueObserver
 {
@@ -16,28 +16,41 @@ final class QueueObserver
             Context::reset();
             QueueFleet::heartbeat($event);
         });
-        foreach ([JobProcessing::class, JobProcessed::class, JobFailed::class, JobExceptionOccurred::class,
-            JobPushed::class, JobReleased::class] as $type) {
+        foreach ([JobProcessing::class, JobProcessed::class, JobFailed::class, JobExceptionOccurred::class] as $type) {
             $events->listen($type, [$this, 'observe']);
         }
     }
 
+    public function redis(string $connection, string $queue, string $raw, bool $released): void
+    {
+        if (!config('conductor.panel_metrics')) {
+            return;
+        }
+        $payload = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        $fields = Context::fromPayload($payload, $connection, $queue);
+        if (!$released) {
+            $this->record('enqueued', $fields);
+            return;
+        }
+        $key = Context::find($payload, $connection, $queue);
+        $fields['reason'] = Context::hadException($key) ? 'exception_retry' : 'explicit_release';
+        $this->record('released', array_replace($fields, Context::metrics($key)));
+    }
+
     public function observe($event): void
     {
+        if ($event instanceof JobFailed && $event->connectionName === 'redis') {
+            try {
+                app(QueueFailures::class)->capture($event);
+            } catch (\Throwable $error) {
+                try {
+                    logger()->warning('conductor.failure_capture_failed', ['exception_class' => $error::class]);
+                } catch (\Throwable) {
+                }
+            }
+        }
         try {
             if (!config('conductor.panel_metrics')) {
-                return;
-            }
-            if ($event instanceof JobPushed || $event instanceof JobReleased) {
-                $payload = json_decode($event->payload->value, true, 512, JSON_THROW_ON_ERROR);
-                $fields = Context::fromPayload($payload, $event->connectionName, $event->queue);
-                if ($event instanceof JobPushed) {
-                    $this->record('enqueued', $fields);
-                } else {
-                    $key = Context::find($payload, $event->connectionName, $event->queue);
-                    $fields['reason'] = Context::hadException($key) ? 'exception_retry' : 'explicit_release';
-                    $this->record('released', $fields + Context::metrics($key));
-                }
                 return;
             }
             $job = $event->job;
