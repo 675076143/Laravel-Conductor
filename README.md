@@ -59,10 +59,9 @@ Conductor 可以减少大型单体需要常驻的进程数量。单个 worker �
 
 首版面向已有的 Laravel 8 应用。验证环境为 PHP 8.3、Laravel 8.83.29、PhpRedis、Redis 7 和 SQLite。Laravel 8 已结束安全支持。请按应用安全要求评估依赖，生产部署固定已审核的提交并提交 composer.lock。
 
-通过 GitHub VCS 安装，无需 Packagist。
+通过 [Packagist](https://packagist.org/packages/robin6750/laravel-conductor) 安装。使用主分支开发版时，显式指定 `dev-main`。
 
 ```bash
-composer config repositories.conductor vcs https://github.com/675076143/Laravel-Conductor.git
 composer require robin6750/laravel-conductor:dev-main
 php artisan vendor:publish --tag=conductor-config
 ```
