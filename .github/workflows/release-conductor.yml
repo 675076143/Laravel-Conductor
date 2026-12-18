@@ -1,0 +1,19 @@
+name: Publish Conductor 1.0.0
+on:
+  push:
+    branches: [release/conductor-1.0.0]
+    paths: [.github/workflows/release-conductor.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == '675076143/Laravel-Conductor'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh api repos/$GH_REPO/git/ref/tags/v1.0.0 >/dev/null 2>&1; then exit 0; fi
+          gh release create v1.0.0 --target 0dc31625d100cfc408618718053e6fb4015fa1fa --title 'Laravel Conductor v1.0.0' --notes '首个正式版本。支持基于任务画像的 Redis 队列路由、按键有序投递、跨 Pod 监控面板和 Prometheus 指标。适用于 Laravel 8.83.29 及以上的 8.x 应用。'
