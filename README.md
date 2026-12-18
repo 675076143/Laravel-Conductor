@@ -12,7 +12,7 @@ Laravel Conductor 根据任务画像选择 Redis 队列，并在一个面板里�
 
 ![Conductor 将任务按画像或指定队列分发给多组消费者](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/conductor.svg)
 
-**快速开始**　[安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
+**快速开始**　[Why not Horizon?](#why-not-horizon) · [安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
 **工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered)<br>
 **生产运维**　[集群扩缩容](#scaling) · [失败与重试](#failures) · [从 Horizon 迁移](#migration)
 
@@ -34,6 +34,30 @@ Conductor::dispatch(new ExportReport($report), 'long-running');
 ```
 
 当你增加消费者时，多个订单可以同时处理。如果同一订单的更新必须按顺序执行，使用订单 ID 作为 [排序键](#ordered) 即可。你不必为了一个订单限制整条队列的并发数。
+
+## Why not Horizon?
+
+如果你希望在一个面板里查看吞吐量、执行耗时和失败任务，并让 Laravel 根据队列负载调整消费者数量，[Horizon](https://laravel.com/docs/12.x/horizon) 是很好的起点。它支持多台服务器，也可以让多个任务类共用一条队列。
+
+我们开发 Conductor 的契机，是在 Kubernetes 上扩容一个大型 Laravel 应用时遇到的两个问题。
+
+### 为什么只增加了报表任务，通知消费者也跟着增加？
+
+Horizon 的 `auto` 策略会在每个 Supervisor 内重新分配进程。假设同一 Pod 中的报表和通知队列都至少保留一个消费者，HPA 将 Deployment 从 3 个副本扩到 8 个时，即使没有新通知，通知消费者的下限也会从 3 个增加到 8 个。
+
+用 Horizon 也可以合并队列或拆分 Deployment。难点在于，随着任务种类增加，团队需要持续判断哪些任务适合放在一起，以及何时应该重新分组。
+
+Conductor 把这个选择放在投递时。它根据[任务画像](#profiles)将新任务送入共享队列，记录实际分发路径，再按消费组提供[副本数建议](#scaling)。你可以独立部署负载较高的队列，由 Kubernetes 负责调整副本数。
+
+### 为什么限制为一个消费者，同一订单仍可能被并发更新？
+
+假设每个 Pod 都为订单队列启动一个进程。扩到 3 个 Pod 后，就有 3 个进程可以同时领取订单更新。把整个集群限制为一个进程又会让无关订单互相等待。
+
+使用 [`dispatchOrdered`](#ordered) 时，Redis 只放行每个业务键的队头。同一订单的更新依次执行，其他订单仍可利用新增的消费者。
+
+> **如何选择**<br>
+> 如果现有队列划分稳定，且希望由 Laravel 管理进程，继续使用 Horizon 即可。<br>
+> 如果你已经由 Kubernetes 管理副本，希望按画像分流或跨 Pod 保持同键顺序，可以考虑 Conductor。你需要自行管理 `queue:work` 进程和扩缩容控制器。
 
 <a id="queues"></a>
 
