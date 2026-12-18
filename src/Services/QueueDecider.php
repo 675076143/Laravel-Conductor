@@ -1,0 +1,106 @@
+<?php
+
+namespace Conductor\Services;
+
+use Conductor\Models\JobProfile;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * QueueDecider Service
+ *
+ * 智能队列决策服务
+ * 根据任务的历史性能画像自动选择最适合的队列
+ */
+class QueueDecider
+{
+    // 队列类型定义
+    public const QUEUE_HIGH_MEMORY = 'high-memory';
+    public const QUEUE_LONG_RUNNING = 'long-running';
+    public const QUEUE_CRITICAL = 'critical';
+    public const QUEUE_DEFAULT = 'smart-default';
+
+    // 性能阈值
+    public const MEMORY_THRESHOLD_MB = 300; // 300MB
+    public const DURATION_THRESHOLD_SEC = 20; // 20秒
+
+    // 缓存配置
+    public const CACHE_TTL_MINUTES = 10; // 缓存10分钟
+
+    /**
+     * 根据 Job 类名决定应该使用的队列
+     *
+     * @param string $jobClass Job 类名
+     * @return string 队列名称
+     */
+    public static function pickQueue(string $jobClass): string
+    {
+        try {
+            // 尝试从缓存获取队列决策
+            $cacheKey = "conductor:decision:{$jobClass}";
+            $cachedQueue = Cache::get($cacheKey);
+
+            if (in_array($cachedQueue, \Conductor\Conductor::SMART_QUEUES, true)) {
+                return $cachedQueue;
+            }
+
+            $profile = JobProfile::getSuccessProfile($jobClass);
+            $queue = $profile ? self::decideQueueByProfile($profile) : self::QUEUE_DEFAULT;
+            Cache::put($cacheKey, $queue, self::CACHE_TTL_MINUTES * 60);
+            return $queue;
+        } catch (\Throwable) {
+            return self::QUEUE_DEFAULT;
+        }
+    }
+
+    /**
+     * 根据画像数据决定队列类型
+     *
+     * @param JobProfile $profile
+     * @return string
+     */
+    public static function decideQueueByProfile(JobProfile $profile): string
+    {
+        if (!$profile->is_active || !$profile->success_count) {
+            return self::QUEUE_DEFAULT;
+        }
+
+        $memoryMB = $profile->avg_memory_peak / 1024 / 1024;
+        $duration = $profile->avg_duration;
+
+        // 优先级检查：关键任务 > 内存 > 耗时 > 默认
+
+        // 1. 关键任务优先级最高
+        if (self::isCriticalJob($profile->job_class)) {
+            return self::QUEUE_CRITICAL;
+        }
+
+        // 2. 内存密集型任务
+        if ($memoryMB > self::MEMORY_THRESHOLD_MB) {
+            return self::QUEUE_HIGH_MEMORY;
+        }
+
+        // 3. 长时间运行任务
+        if ($duration > self::DURATION_THRESHOLD_SEC) {
+            return self::QUEUE_LONG_RUNNING;
+        }
+
+        // 4. 默认队列
+        return self::QUEUE_DEFAULT;
+    }
+
+    /**
+     * 判断是否为关键任务
+     *
+     * @param string $jobClass
+     * @return bool
+     */
+    private static function isCriticalJob(string $jobClass): bool
+    {
+        foreach (config('conductor.critical_patterns', []) as $pattern) {
+            if ($pattern !== '' && str_contains($jobClass, $pattern)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

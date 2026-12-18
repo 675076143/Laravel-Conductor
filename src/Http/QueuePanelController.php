@@ -1,0 +1,99 @@
+<?php
+
+namespace Conductor\Http;
+
+use Conductor\Models\JobProfile;
+use Conductor\Services\QueueFailures;
+use Conductor\Services\QueueRoutingMap;
+use Conductor\Services\QueuePanelMetrics;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+final class QueuePanelController
+{
+    public function __invoke(Request $request): Response
+    {
+        try {
+            $snapshot = cache()->store('redis')->get('conductor:panel:v1');
+        } catch (\Throwable) {
+            $snapshot = null;
+        }
+
+        $minutes = (int) $request->query('minutes', 15);
+        if (!in_array($minutes, QueuePanelMetrics::WINDOWS, true)) {
+            $minutes = 15;
+        }
+        $end = $snapshot['metrics']['end'] ?? null;
+        if ($end && $minutes !== 15) {
+            try {
+                $snapshot['metrics'] = cache()->store('redis')->get("conductor:panel:v1:$end:$minutes");
+            } catch (\Throwable) {
+                $snapshot['metrics'] = null;
+            }
+        }
+
+        if ($request->routeIs('conductor.routing')) {
+            $map = QueueRoutingMap::build(
+                $snapshot['metrics']['routes'] ?? [],
+                (string) $request->query('job', ''),
+                (string) $request->query('queue', '')
+            );
+
+            return response()->view('conductor::queue-routing', $map + compact('snapshot', 'minutes'))
+                ->header('Cache-Control', 'private, no-store');
+        }
+
+        $memoryScope = $request->query('memory', 'all');
+        return response()->view('conductor::queue-panel', compact('snapshot', 'memoryScope', 'minutes'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function profiles(Request $request): Response
+    {
+        $search = trim(mb_substr((string) $request->query('q', ''), 0, 128));
+        $sorts = ['updated_at' => '最近更新', 'avg_duration' => '加权耗时', 'avg_memory_peak' => '加权峰值',
+            'total_executions' => '执行次数', 'failure_count' => '失败次数'];
+        $sort = (string) $request->query('sort', '');
+        $sort = isset($sorts[$sort]) ? $sort : 'updated_at';
+        $profiles = JobProfile::query()
+            ->when($search !== '', fn ($query) => $query->where('job_class', 'like', '%'.$search.'%'))
+            ->orderByDesc($sort)->orderBy('id')->paginate(50)->appends(['q' => $search, 'sort' => $sort]);
+        $keys = $profiles->pluck('job_class')->map(fn ($name) => 'conductor:decision:'.$name)->all();
+        try {
+            $cached = $keys ? cache()->many($keys) : [];
+        } catch (\Throwable) {
+            $cached = null;
+        }
+
+        return response()->view('conductor::queue-profiles', compact('profiles', 'cached', 'search', 'sort', 'sorts'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function failed(Request $request, QueueFailures $failures): Response
+    {
+        $page = max(1, min(10000, (int) $request->query('page', 1)));
+        try {
+            $result = $failures->recent($page);
+        } catch (\Throwable) {
+            $result = null;
+        }
+        return response()->view('conductor::queue-failed', compact('page', 'result'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function retry(Request $request, string $id, QueueFailures $failures): RedirectResponse
+    {
+        $request->validate(['confirm' => 'required|accepted']);
+        $audit = ['operator_id' => $request->user()?->getAuthIdentifier(), 'failed_id' => $id];
+        try {
+            $retryId = $failures->retry($id);
+            $message = $retryId ? "已重新入队，新的 Job ID 为 $retryId。请关注执行结果。"
+                : '未重复投递。记录可能已过期、不可重试或已提交重试。';
+            logger()->info('conductor.retry', $audit + ['retry_id' => $retryId]);
+        } catch (\Throwable $error) {
+            logger()->warning('conductor.retry_unknown', $audit);
+            $message = '无法确认重试结果，请核对 Horizon 重试记录，避免重复执行。';
+        }
+        return redirect()->route('conductor.failed', ['page' => max(1, (int) $request->input('page', 1))])
+            ->with('queue_retry_status', $message);
+    }
+}

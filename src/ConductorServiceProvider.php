@@ -1,0 +1,63 @@
+<?php
+
+namespace Conductor;
+
+use Conductor\Console\ObserveQueueSnapshot;
+use Conductor\Http\MetricsController;
+use Conductor\Http\QueuePanelController;
+use Conductor\Queue\ObservedRedisQueue;
+use Conductor\Services\QueueJobContext;
+use Illuminate\Queue\Queue;
+use Illuminate\Queue\QueueManager;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\ServiceProvider;
+use Laravel\Horizon\Connectors\RedisConnector;
+
+final class ConductorServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/../config/conductor.php', 'conductor');
+    }
+
+    public function boot(): void
+    {
+        $this->publishes([__DIR__.'/../config/conductor.php' => config_path('conductor.php')], 'conductor-config');
+        if (!config('conductor.enabled')) {
+            return;
+        }
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'conductor');
+        $this->commands([ObserveQueueSnapshot::class]);
+        if (!$this->app->routesAreCached()) {
+            Route::prefix(config('conductor.path'))->name('conductor.')->group(function () {
+                Route::get('metrics', MetricsController::class)->middleware(config('conductor.metrics_middleware'))->name('metrics');
+                Route::middleware(config('conductor.middleware'))->group(function () {
+                    Route::get('/', QueuePanelController::class)->name('panel');
+                    Route::get('routing', QueuePanelController::class)->name('routing');
+                    Route::get('profiles', [QueuePanelController::class, 'profiles'])->name('profiles');
+                    Route::get('failed', [QueuePanelController::class, 'failed'])->name('failed');
+                    Route::post('failed/{id}/retry', [QueuePanelController::class, 'retry'])
+                        ->where('id', '[a-zA-Z0-9_-]{1,100}')->middleware(['can:retryConductor', 'throttle:10,1'])->name('retry');
+                });
+            });
+        }
+
+        // Install after Horizon registers its Redis connector. Do not replace an active queue instance.
+        $this->app->booted(function () {
+            $this->callAfterResolving(QueueManager::class, static function (QueueManager $manager, $app) {
+                $manager->addConnector('redis', static fn () => new class($app['redis']) extends RedisConnector {
+                    public function connect(array $config)
+                    {
+                        return new ObservedRedisQueue(
+                            $this->redis, $config['queue'], $config['connection'] ?? $this->connection,
+                            $config['retry_after'] ?? 60, $config['block_for'] ?? null, $config['after_commit'] ?? null
+                        );
+                    }
+                });
+            });
+        });
+        Queue::createPayloadUsing([QueueJobContext::class, 'payloadFields']);
+        $this->app['events']->subscribe(QueueObserver::class);
+    }
+}
