@@ -1,0 +1,19 @@
+name: Publish Conductor 1.1.0
+on:
+  push:
+    branches: [release/conductor-1.1.0]
+    paths: [.github/workflows/release-conductor.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == '675076143/Laravel-Conductor'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish v1.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh api repos/$GH_REPO/git/ref/tags/v1.1.0 >/dev/null 2>&1; then exit 0; fi
+          gh release create v1.1.0 --target eb71d5d5a4ac1032a37e83cdceac0898197fccc7 --title 'Laravel Conductor v1.1.0' --notes '支持嵌入已有 Redis 驱动，复用有序队列、重试凭据、任务画像表和监控存储。简化路由图，提供实际渲染截图。升级时保留原有前缀及失败仓库。'
