@@ -13,7 +13,10 @@ use Illuminate\Support\Facades\DB;
  */
 class JobProfile extends Model
 {
-    protected $table = 'conductor_job_profiles';
+    public function getTable()
+    {
+        return $this->table ?? config('conductor.profile_table', 'conductor_job_profiles');
+    }
 
     protected $fillable = [
         'job_class',
@@ -46,7 +49,7 @@ class JobProfile extends Model
      */
     public static function getOrCreate(string $jobClass): self
     {
-        return self::firstOrCreate(
+        return static::firstOrCreate(
             ['job_class' => $jobClass],
             [
                 'avg_duration' => 0,
@@ -78,10 +81,10 @@ class JobProfile extends Model
     ): self {
         // 使用数据库事务确保数据一致性
         return DB::transaction(function () use ($jobClass, $duration, $memoryPeak, $success) {
-            self::query()->insertOrIgnore([
+            static::query()->insertOrIgnore([
                 'job_class' => $jobClass, 'created_at' => now(), 'updated_at' => now(),
             ]);
-            $profile = self::where('job_class', $jobClass)->lockForUpdate()->firstOrFail();
+            $profile = static::where('job_class', $jobClass)->lockForUpdate()->firstOrFail();
 
             // 计算新的平均值
             $totalExecutions = $profile->total_executions + 1;
@@ -89,7 +92,7 @@ class JobProfile extends Model
             $failureCount = $profile->failure_count + ($success ? 0 : 1);
 
             // 使用加权移动平均，避免历史数据过度影响当前判断
-            $alpha = $profile->total_executions ? 0.3 : 1.0; // 权重因子，越大越重视最新数据
+            $alpha = $profile->total_executions ? 0.3 : (float) config('conductor.initial_sample_weight', 1.0); // 权重因子，越大越重视最新数据
             $newAvgDuration = $profile->avg_duration * (1 - $alpha) + $duration * $alpha;
             $newAvgMemoryPeak = $profile->avg_memory_peak * (1 - $alpha) + $memoryPeak * $alpha;
 
@@ -116,7 +119,7 @@ class JobProfile extends Model
      */
     public static function getSuccessProfile(string $jobClass): ?self
     {
-        return self::where('job_class', $jobClass)
+        return static::where('job_class', $jobClass)
             ->where('is_active', true)
             ->where('success_count', '>', 0)
             ->first();
@@ -130,7 +133,7 @@ class JobProfile extends Model
      */
     public static function cleanupOldProfiles(int $daysOld = 30): int
     {
-        return self::where('updated_at', '<', now()->subDays($daysOld))
+        return static::where('updated_at', '<', now()->subDays($daysOld))
             ->where('total_executions', '<', 5) // 只清理执行次数少的记录
             ->delete();
     }
@@ -142,7 +145,7 @@ class JobProfile extends Model
      */
     public static function getActiveProfiles()
     {
-        return self::where('is_active', true)
+        return static::where('is_active', true)
             ->where('success_count', '>', 0)
             ->orderBy('avg_duration', 'desc')
             ->get();

@@ -18,27 +18,32 @@ header,.foot,.tools{flex-wrap:wrap}.dot:before{content:"";display:inline-block;w
 .btn,input{border:1px solid #dcdde3;border-radius:8px;background:white;padding:6px 12px;font:inherit;font-size:13px}
 .panel{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 4px #23253303;margin-top:14px;padding:20px 24px}
 .panel header{padding-bottom:16px;border-bottom:1px solid #eeeef1}
-.stage{position:relative;display:grid;grid-template-columns:minmax(185px,26%) 156px minmax(310px,1fr);gap:clamp(35px,6vw,90px);align-items:center;padding:28px 0}
-.stack{display:grid;gap:10px;min-width:0}
-.source,.hub,.target{position:relative;z-index:1;background:white;border:1px solid #dedfe5;border-radius:12px;min-width:0}
-.source,.target{display:block;padding:12px 15px;transition:border-color .15s,box-shadow .15s}
-.source:hover,.target:hover,.picked{border-color:#8576eb;box-shadow:0 0 0 3px #f2f0ff}
-.source{display:flex;align-items:center;gap:10px;font-weight:600;font-size:13px}
-.icon{width:30px;height:30px;display:grid;place-items:center;background:#f2f1fc;border-radius:8px;color:#6154c7;flex:none}
-.icon.cmd{background:#eaf7f5;color:var(--teal)}.truncate{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.source small{margin-left:auto;font-weight:500}.hub{text-align:center;padding:18px 6px;border-color:#303139;box-shadow:0 0 0 4px #f3f3f5}
-.hub svg,.hub small{display:block;margin:auto}.hub b{display:block;margin:7px 0 2px;font-size:14px}
-.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.wires path{stroke:#b4afe0;stroke-width:1.6;stroke-dasharray:3 5;fill:none}
-.wires path.lit{stroke:var(--violet);stroke-dasharray:none}.wires circle{fill:#7970d6}
-.stage .dim{opacity:.32}.wires .dim{opacity:.12}
-.stage .active{border-color:var(--violet);box-shadow:0 0 0 3px #f2f0ff}
-.wires .active path{stroke:var(--violet);stroke-width:2.3;stroke-dasharray:none}
+.stage{position:relative;display:grid;grid-template-columns:minmax(185px,27%) 16% minmax(0,1fr);gap:9%;align-items:center;background:white;padding:30px 2%}
+.stack{display:grid;gap:12px;min-width:0}
+.source,.target,.hub{position:relative;z-index:1;min-width:0;border-radius:10px;background:white;border:1px solid #dfe1e8;transition:opacity .15s,border-color .15s}
+.source,.target{display:flex;align-items:center;gap:10px;padding:12px 15px;font-size:14px;font-weight:600}
+.stage small{font-weight:400}
+.icon{display:grid;place-items:center;background:#f2f1fc;color:#6154c7;border-radius:7px;width:28px;height:28px;flex:none}
+.icon.cmd{background:#eaf7f5;color:var(--teal)}
+.truncate{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.source small{margin-left:auto}
+.hub{text-align:center;padding:18px 2px;border-color:#bfb9ec;background:#faf9ff}
+.hub svg,.hub small{display:block;margin:auto}
+.hub svg{color:var(--violet)}
+.hub b{display:block;font-size:16px;margin:5px 0 1px}
+.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.wires path{stroke:#c5c1e9;stroke-width:1.5;fill:none}
+.wires circle{fill:#9c93de}
+.stage .dim{opacity:.35}.wires .dim{opacity:.18}
+.stage a.active,.stage .picked{border-color:var(--violet);box-shadow:0 0 0 2px #f2f0ff}
+.wires .active path{stroke:var(--violet);stroke-width:2}
 .wires .active circle{fill:var(--violet)}
 .table tr.active td{background:#f3f1ff}
-.target{padding:14px 17px}.target b{font-size:15px;overflow-wrap:anywhere}.target .row{flex-wrap:wrap;gap:4px 12px}
-.track{height:5px;background:#eeeff3;display:flex;overflow:hidden;border-radius:6px;margin:10px 0}
-.track i{background:var(--violet)}.track em{background:var(--teal)}.meta{font-size:12px;color:var(--muted)}
+.target{justify-content:space-between;padding:14px 17px;flex-wrap:wrap;font-weight:400}
+.target b{font-size:15px;overflow-wrap:anywhere}
+.target small{display:block;margin-top:4px}
+.workers{text-align:right;margin-left:auto}
+.workers strong{color:var(--teal);font-weight:500}
 .foot{border-top:1px solid var(--line);padding-top:16px}.numbers{display:flex;gap:26px;text-align:right}
 .numbers b{display:block;font-size:20px;line-height:1.25}.tools{margin:27px 0 10px}input{width:min(310px,100%);padding:9px 13px}
 .table{padding:0;overflow:auto;margin-top:0;max-height:55vh}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
@@ -47,23 +52,23 @@ th{font-size:12px;color:var(--muted);font-weight:500;background:#fcfcfd;position
 td:first-child,td:nth-child(2),th:first-child,th:nth-child(2){text-align:left}
 td a:hover{text-decoration:underline}tr:hover td{background:#fafaff}td:first-child a{font-weight:600}
 details{margin:16px 0;color:var(--muted);font-size:13px}summary{cursor:pointer}details p{margin-top:8px}
-@media(max-width:860px){main{padding:16px}.panel:not(.table){padding:16px}.stage{grid-template-columns:1fr;gap:34px;padding:18px 0}.hub{justify-self:center;width:165px;padding:10px}.wires{display:none}.hub:before,.hub:after{content:"";position:absolute;height:28px;left:50%;border-left:2px dotted #ada5e5;top:-32px}.hub:after{top:auto;bottom:-32px}.numbers{width:100%;justify-content:space-between;text-align:left}.crumb{flex-wrap:wrap}.legend{flex-wrap:wrap}.target{padding:12px}}
+@media(max-width:860px){main{padding:16px}.panel:not(.table){padding:16px}.stage{grid-template-columns:1fr;gap:22px;padding:18px 14px}.hub{justify-self:center;width:165px;padding:10px}.wires{display:none}.hub:before,.hub:after{content:"";position:absolute;height:28px;left:50%;border-left:2px dotted #ada5e5;top:-32px}.hub:after{top:auto;bottom:-32px}.numbers{width:100%;justify-content:space-between;text-align:left}.crumb{flex-wrap:wrap}.legend{flex-wrap:wrap}.target{padding:12px}}
 </style>
 </head>
 <body><main>
 @php
     $metrics = $snapshot['metrics'] ?? [];
-    $base = route('conductor.routing', ['minutes'=>$minutes], false);
+    $base = route(config('conductor.route_name').'.routing', ['minutes'=>$minutes], false);
     $url = static fn ($j, $q) => $base.'&'.http_build_query(array_filter(['job'=>$j, 'queue'=>$q], 'strlen'));
     $display = static fn ($scope) => preg_replace('~^redis / ~', '', $scope);
 @endphp
-<nav><div class="crumb"><a class="muted" href="{{ route('conductor.panel', ['minutes'=>$minutes], false) }}">队列监控</a><span class="muted">/</span><h1>分发路由</h1></div>
-<a class="btn" href="{{ route('conductor.profiles', [], false) }}">任务画像 ↗</a></nav>
+<nav><div class="crumb"><a class="muted" href="{{ route(config('conductor.route_name').'.panel', ['minutes'=>$minutes], false) }}">队列监控</a><span class="muted">/</span><h1>分发路由</h1></div>
+<a class="btn" href="{{ route(config('conductor.route_name').'.profiles', [], false) }}">任务画像 ↗</a></nav>
 @if (!isset($metrics['end']) || time() - $snapshot['time'] > 90)
 <p class="warn">暂无有效快照，等待采集刷新。</p>
 @else
-<header><div class="crumb"><b>路由</b><small class="dot explicit">每分钟更新</small><small>{{ date('H:i', ($metrics['end']-$minutes)*60) }} – {{ date('H:i', $metrics['end']*60) }}</small></div>
-<div class="legend"><span class="dot auto">自动选择</span><span class="dot explicit">显式指定</span><a class="btn" href="{{ $url($job,$queue) }}">↻ 刷新</a></div></header>
+<header><div class="crumb"><b>入队路径</b><small class="dot explicit">每分钟更新</small><small>{{ date('H:i', ($metrics['end']-$minutes)*60) }} – {{ date('H:i', $metrics['end']*60) }}</small></div>
+<div class="legend"><a class="btn" href="{{ $url($job,$queue) }}">↻ 刷新</a></div></header>
 @if (!empty($metrics['missing']))<p class="warn">{{ $metrics['missing'] }} 分钟无记录，可能尚未积累完整数据。</p>@endif
 @if (!empty($metrics['combined']) || !empty($metrics['overflow']))
 <p class="warn">采集或明细达到上限，以下占比仅统计可见样本。</p>
@@ -76,7 +81,7 @@ details{margin:16px 0;color:var(--muted);font-size:13px}summary{cursor:pointer}d
 @if ($job || $queue)<a class="auto" href="{{ $base }}">显示全部</a>@else<small>悬停预览路径，点击筛选任务或队列</small>@endif
 </header>
 @if (!$total)
-<p style="padding:26px 0">最近 {{ $minutes }} 分钟没有匹配的 SmartDispatch 入队记录。</p>
+<p style="padding:26px 0">最近 {{ $minutes }} 分钟没有匹配的 Conductor 入队记录。</p>
 @else
 <div class="stage" id="stage">
 <svg class="wires" aria-hidden="true"></svg>
@@ -93,15 +98,18 @@ details{margin:16px 0;color:var(--muted);font-size:13px}summary{cursor:pointer}d
 <div class="hub">
 <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path d="M4 16h5c8 0 6-10 14-10h4m-4-4 4 4-4 4M4 16h5c8 0 6 10 14 10h4m-4-4 4 4-4 4M16 16h11m-4-4 4 4-4 4"/></svg>
-<b>SmartDispatch</b><small>{{ number_format($total) }} 次入队</small>
+<b>Conductor</b><small>{{ number_format($total) }} 次入队</small>
 </div>
 <div class="stack">
 @foreach ($targets as $scope => $target)
+@php
+    $workers = $snapshot['fleet']['capacity'][$scope]['workers'] ?? null;
+@endphp
 <a data-queue="{{ $scope }}" class="target {{ $queue ? 'picked' : '' }}" href="{{ $url($job, $queue ? '' : $scope) }}">
-<div class="row"><b>{{ $display($scope) }}</b><span>{{ number_format($target['count']) }} 次 · {{ round(100*$target['count']/$total, 1) }}%</span></div>
-<div class="track"><i style="width:{{ 100*$target['auto']/$total }}%"></i><em style="width:{{ 100*$target['explicit']/$total }}%"></em></div>
-<div class="row meta"><span>自动 {{ $target['auto'] }} · 指定 {{ $target['explicit'] }}</span>
-<span>监听 {{ $snapshot['fleet']['capacity'][$scope]['workers'] ?? '—' }} 个进程 · 最近入队 {{ date('H:i',$target['minute']*60) }}</span></div>
+<div><b>{{ $display($scope) }}</b>　{{ number_format($target['count']) }} 次 · {{ round(100*$target['count']/$total, 1) }}%
+<small>自动 {{ number_format($target['auto']) }} · 指定 {{ number_format($target['explicit']) }}</small></div>
+<div class="workers"><strong>监听 {{ $workers ?? '—' }} 个进程</strong>
+<small>最近入队 {{ date('H:i',$target['minute']*60) }}</small></div>
 </a>
 @endforeach
 </div>
@@ -121,7 +129,7 @@ details{margin:16px 0;color:var(--muted);font-size:13px}summary{cursor:pointer}d
 <td><a href="{{ $url($job,$edge['scope']) }}">{{ $display($edge['scope']) }}</a></td>
 <td class="auto">{{ $edge['auto'] }}</td><td class="explicit">{{ $edge['explicit'] }}</td><td>{{ number_format($edge['count']) }}</td>
 <td>{{ date('H:i',$edge['minute']*60) }}</td>
-<td><a class="muted" href="{{ route('conductor.profiles',['q'=>$edge['label']],false) }}">查看 ↗</a></td></tr>
+<td><a class="muted" href="{{ route(config('conductor.route_name').'.profiles',['q'=>$edge['label']],false) }}">查看 ↗</a></td></tr>
 @endforeach
 </tbody></table></section>
 <script>
@@ -214,6 +222,6 @@ search.addEventListener('input',filterRows);
 filterRows();
 </script>
 @endif
-<details><summary>统计口径</summary><p>最近 {{ $minutes }} 个完整分钟内带 SmartDispatch 标记的入队事件，包含延迟和顺序等待。自动选择可能来自缓存、画像或默认规则。监听进程取最新心跳。上图显示入队次数最多的 5 个任务，所有任务均计入右侧队列。</p></details>
+<details><summary>统计口径</summary><p>最近 {{ $minutes }} 个完整分钟内带 Conductor 标记的入队事件，包含延迟和顺序等待。自动选择可能来自缓存、画像或默认规则。监听进程数取最新心跳。上图显示入队次数最多的 5 个任务，所有任务均计入右侧队列。</p></details>
 @endif
 </main></body></html>

@@ -27,9 +27,9 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 @media(max-width:850px){main{padding:16px}td:first-child{min-width:135px}}
 </style></head><body><main>
 <nav><h1>任务画像</h1><div class="actions">
-<a href="{{ route('conductor.panel', [], false) }}">队列监控 ↗</a>
-<a href="{{ route('conductor.routing', [], false) }}">分发路由 ↗</a>
-<a href="{{ route('conductor.failed', [], false) }}">失败任务 ↗</a>
+<a href="{{ route(config('conductor.route_name').'.panel', [], false) }}">队列监控 ↗</a>
+<a href="{{ route(config('conductor.route_name').'.routing', [], false) }}">分发路由 ↗</a>
+<a href="{{ route(config('conductor.route_name').'.failed', [], false) }}">失败任务 ↗</a>
 </div></nav>
 <p>共 {{ number_format($profiles->total()) }} 个匹配的画像 · 累计数据。显式指定队列优先，实际消费队列请看监控中的 Job 明细。</p>
 <form method="get">
@@ -39,7 +39,7 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 <option value="{{ $field }}" {{ $sort === $field ? 'selected' : '' }}>{{ $title }} ↓</option>
 @endforeach
 </select>
-<button>查询</button><a href="{{ route('conductor.profiles', [], false) }}">重置</a>
+<button>查询</button><a href="{{ route(config('conductor.route_name').'.profiles', [], false) }}">重置</a>
 </form>
 <section><table>
 <thead><tr><th>任务</th><th>画像推算</th><th>缓存队列</th><th>执行次数<small>成功 / 失败</small></th>
@@ -53,7 +53,7 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
     $reason = !$profile->is_active ? '未启用' : (!$profile->success_count ? '暂无成功样本' : match ($queue) {
         'critical' => '关键任务', 'high-memory' => '内存超过阈值', 'long-running' => '耗时超过阈值', default => '默认规则',
     });
-    $hit = $cached['conductor:decision:'.$name] ?? null;
+    $hit = $cached[\Robin6750\LaravelConductor\Services\QueueDecider::cacheKey($name)] ?? null;
 @endphp
 <tr><td title="{{ $name }}"><strong>{{ $artisan ? substr($name, 8) : class_basename($name) }}</strong><small>{{ $artisan ? 'Artisan' : 'Job' }}</small></td>
 <td><span>{{ $queue }}</span><small>{{ $reason }}</small></td>

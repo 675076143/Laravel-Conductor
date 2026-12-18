@@ -23,11 +23,17 @@ if (!$socket || !is_file(dirname($socket).'/isolated-test')) {
     throw new RuntimeException('Set CONDUCTOR_TEST_SOCKET to an isolated Redis socket with a sibling isolated-test marker.');
 }
 $prefix = 'test:'.bin2hex(random_bytes(8)).':';
+$legacy = in_array('--legacy-storage', $argv, true);
+$settings = $legacy ? [
+    'ordered_prefix' => 'smart_ordered', 'profile_table' => 'job_profiles',
+    'decision_prefix' => 'job_queue_decision', 'panel_prefix' => 'queue-panel',
+    'failure_prefix' => 'previous:failures', 'path' => 'smart-queue', 'route_name' => 'smart-queue',
+] : [];
 $app = new Application(dirname(__DIR__));
 Facade::setFacadeApplication($app);
 $app->instance('config', new Illuminate\Config\Repository([
     'app' => ['name' => 'Demo', 'env' => 'testing', 'locale' => 'en', 'fallback_locale' => 'en'],
-    'conductor' => ['enabled' => true, 'middleware' => []],
+    'conductor' => ['enabled' => true, 'middleware' => []] + $settings,
     'database' => [
         'default' => 'sqlite', 'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => ':memory:']],
         'redis' => ['client' => 'phpredis', 'options' => ['prefix' => $prefix],
@@ -62,6 +68,9 @@ foreach ([
 $app->boot();
 $app['router']->getRoutes()->refreshNameLookups();
 (require glob(dirname(__DIR__).'/database/migrations/*.php')[0])->up();
+if ($legacy) {
+    Illuminate\Support\Facades\Schema::rename('conductor_job_profiles', 'job_profiles');
+}
 checkOrder(!class_exists('Laravel\\Horizon\\RedisQueue'), 'Run this suite without Horizon installed');
 $failures = app(\Robin6750\LaravelConductor\Services\QueueFailures::class);
 $q = $app['queue']->connection('redis');
@@ -89,13 +98,19 @@ foreach (['a','b','c'] as $name) {
     take($q, $name)->delete();
 }
 $x = take($q, 'order1');
+if ($settings) {
+    $base = 'smart_ordered:'.hash('sha256', 'group');
+    checkOrder($redis->get($base.':head') === $x->payload()['uuid'], 'legacy head');
+    checkOrder($redis->llen($base.':waiting') === 2, 'legacy tail');
+    checkOrder(!$redis->exists('conductor:ordered:counts'), 'no second FIFO');
+}
 foreach (['d','e','f','g'] as $name) {
     take($q, $name)->delete();
 }
 Conductor::dispatchOrdered(new ExampleTask('other'), 'other', 'io');
 take($q, 'other')->delete();
 checkOrder(!$q->pop('io') && !$q->pop('critical'), 'premature delivery');
-$count = fn ($field) => (int) $redis->hget(\Robin6750\LaravelConductor\Queue\OrderedRedis::COUNTS, $prefix.'queues:'.$field);
+$count = fn ($field) => (int) $redis->hget(\Robin6750\LaravelConductor\Queue\OrderedRedis::countsKey(), $prefix.'queues:'.$field);
 checkOrder($count('io') === 1 && $count('critical') === 1, 'waiting counts');
 $original = $x->payload()['queue_observation']['first_enqueued_at_ms'];
 Illuminate\Support\Carbon::setTestNow(now()->addSeconds(15));
@@ -190,7 +205,7 @@ checkOrder(!$count('io:failed') && !$count('io'), 'legacy recovery');
 
 echo "Independent failure and group cancellation passed\n";
 
-$cache->put('conductor:decision:'.ExampleTask::class, 'high-memory', 60);
+$cache->put(config('conductor.decision_prefix').':'.ExampleTask::class, 'high-memory', 60);
 Conductor::dispatchOrdered(new ExampleTask('slow'), 'group');
 Conductor::dispatchOrdered(new ExampleTask('next'), 'group', 'io');
 $old = take($q, 'slow', 'high-memory');
@@ -215,7 +230,7 @@ $failed = take($q, 'ordinary-failure');
 $failed->fail(new RuntimeException('private error detail'));
 $failedId = $failed->payload()['uuid'];
 checkOrder($failedId === $failed->getJobId(), 'consistent native job id');
-checkOrder($redis->ttl('conductor:failures:'.$failedId) > 0, 'failure metadata expires');
+checkOrder($redis->ttl(config('conductor.failure_prefix').':'.$failedId) > 0, 'failure metadata expires');
 $recent = $failures->recent(1);
 checkOrder(in_array($failedId, array_column($recent['rows'], 'id'), true), 'failure captured without metrics');
 checkOrder(!str_contains(json_encode($recent), 'private error detail'), 'redacted failure');
@@ -228,7 +243,7 @@ $expired = new ExampleTask('expired');
 $q->push($expired, '', 'io');
 $expiredItem = take($q, 'expired');
 $expiredItem->fail(new RuntimeException('expired'));
-$redis->del('conductor:failures:'.$expiredItem->getJobId());
+$redis->del(config('conductor.failure_prefix').':'.$expiredItem->getJobId());
 checkOrder(!$failures->retry($expiredItem->getJobId()) && !$q->pop('io'), 'expired failures cannot be retried');
 config(['conductor.panel_metrics' => true]);
 Conductor::dispatch(new ExampleTask('delayed'), 'io')->delay(45);
@@ -240,7 +255,7 @@ checkOrder($observation['ready_at_ms'] >= $observation['first_enqueued_at_ms'] +
 $delayed->delete();
 Illuminate\Support\Carbon::setTestNow();
 
-$cache->forget('conductor:decision:'.ExampleTask::class);
+$cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
 Conductor::dispatch(new ExampleTask('ordinary'));
 $item = take($q, 'ordinary', 'smart-default');
 checkOrder($item->payload()['queue_observation']['smart_route'] === 'auto', 'automatic routing');
@@ -267,13 +282,13 @@ $command->setLaravel($app);
 $tester = new Symfony\Component\Console\Tester\CommandTester($command);
 checkOrder($tester->execute([]) === 0, $tester->getDisplay());
 checkOrder(substr_count($metrics()->getContent(), 'conductor_queue_length{') === 6, 'metrics');
-$snapshot = cache()->store('redis')->get('conductor:panel:v1');
+$snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1');
 checkOrder(is_array($snapshot['metrics']) && is_array($snapshot['fleet']), 'snapshot reports');
 checkOrder($snapshot['fleet']['workers'] === 1, 'worker heartbeat');
 $snapshot['metrics'] = $report;
-cache()->store('redis')->put('conductor:panel:v1', $snapshot, 180);
+cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
 foreach (['', '/routing', '/profiles', '/failed'] as $path) {
-    $request = Request::create('/conductor'.$path);
+    $request = Request::create('/'.config('conductor.path').$path);
     $app->instance('request', $request);
     $response = $app['router']->dispatch($request);
     if ($path === '/failed') {
@@ -283,13 +298,13 @@ foreach (['', '/routing', '/profiles', '/failed'] as $path) {
     checkOrder($response->status() === 200 && str_contains($response->getContent(), '</html>'), 'dashboard '.$path);
 }
 $snapshot['time'] -= 100;
-cache()->store('redis')->put('conductor:panel:v1', $snapshot, 180);
+cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
 checkOrder($metrics()->status() === 503, 'stale metrics');
-$cache->forget('conductor:decision:'.ExampleTask::class);
+$cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
 JobProfile::query()->update(['avg_memory_peak' => 400 * 1024 * 1024]);
 Conductor::dispatch(new ExampleTask('memory'));
 take($q, 'memory', 'high-memory')->delete();
-$cache->forget('conductor:decision:'.ExampleTask::class);
+$cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
 JobProfile::query()->update(['avg_memory_peak' => 1024, 'avg_duration' => 30]);
 Conductor::dispatch(new ExampleTask('slow'));
 take($q, 'slow', 'long-running')->delete();

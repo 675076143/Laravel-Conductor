@@ -2,6 +2,18 @@
 
 return [
     'enabled' => env('CONDUCTOR_ENABLED', false),
+    // Embedded applications keep their own connector, events, routes and failure repository.
+    'embedded' => false,
+    'ordered_prefix' => 'conductor:ordered',
+    'profile_table' => 'conductor_job_profiles',
+    'decision_prefix' => 'conductor:decision',
+    'decision_ttl_seconds' => 600,
+    'initial_sample_weight' => 1.0,
+    'panel_prefix' => 'conductor:panel',
+    'failure_prefix' => 'conductor:failures',
+    'route_name' => 'conductor',
+    'pool_aliases' => [],
+    'critical_prefixes' => [],
     'path' => 'conductor',
     'middleware' => ['web', 'auth', 'can:viewConductor'],
     'metrics_middleware' => ['web', 'auth', 'can:viewConductor'],

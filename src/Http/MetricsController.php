@@ -29,7 +29,7 @@ final class MetricsController
 
     public function getMetrics(): string
     {
-        $snapshot = cache()->store('redis')->get('conductor:panel:v1');
+        $snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1');
         $time = $snapshot['time'] ?? null;
         $now = time();
         if (!is_int($time) || $time > $now || $now - $time > 90) {

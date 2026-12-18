@@ -9,5 +9,5 @@
     },
     "autoload": {"psr-4": {"Robin6750\\LaravelConductor\\": "src/"}},
     "extra": {"laravel": {"providers": ["Robin6750\\LaravelConductor\\ConductorServiceProvider"]}},
-    "scripts": {"test": "php tests/integration.php"}
+    "scripts": {"test": ["@php tests/integration.php", "@php tests/integration.php --legacy-storage"]}
 }

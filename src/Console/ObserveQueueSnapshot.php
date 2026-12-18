@@ -23,7 +23,7 @@ class ObserveQueueSnapshot extends Command
                         $metrics = $report;
                     } else {
                         try {
-                            cache()->store("redis")->put("conductor:panel:v1:{$report['end']}:$minutes", $report, 180);
+                            cache()->store("redis")->put(config('conductor.panel_prefix').":v1:{$report['end']}:$minutes", $report, 180);
                         } catch (\Throwable) {
                             // A missing optional window must not interrupt the default report.
                         }
@@ -46,11 +46,11 @@ class ObserveQueueSnapshot extends Command
                 'reserved_count', 'expired_reserved_count', 'head_blocked_ms', 'head_wait_ms', 'oldest_due_delay_ms', 'data_status']);
             $store = cache()->store('redis');
             try {
-                $previous = $store->get('conductor:panel:v1')['backlog'] ?? [];
+                $previous = $store->get(config('conductor.panel_prefix').':v1')['backlog'] ?? [];
             } catch (\Throwable) {
                 $previous = [];
             }
-            $store->put('conductor:panel:v1', [
+            $store->put(config('conductor.panel_prefix').':v1', [
                 'backlog' => \Robin6750\LaravelConductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous),
                 'collector' => config('conductor.pod_name'),
                 'time' => $sampleAt, 'metrics' => $metrics, 'fleet' => $fleet,

@@ -11,7 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Queue\RedisQueue;
 use Robin6750\LaravelConductor\QueueObserver;
 
-class ObservedRedisQueue extends RedisQueue
+class ObservedRedisQueue extends RedisQueue implements OrderedQueue
 {
     // Share one identifier across native JobQueued events, the FIFO and the retry panel.
     protected function createPayloadArray($job, $queue, $data = '')
@@ -38,56 +38,16 @@ class ObservedRedisQueue extends RedisQueue
         return $queue;
     }
 
-    /** Serialize all steps before registering a single transaction callback. */
-    public function ordered(array $jobs, string $key): void
+    public function prepareOrderedJob(\Illuminate\Contracts\Queue\ShouldQueue $job, ?string $queue): void
     {
-        $digest = hash('sha256', $key);
-        $entries = [];
-        // One submission ID per call, independent of the serialization key.
-        $group = (string) \Illuminate\Support\Str::uuid();
-        $afterCommit = false;
-        foreach ($jobs as $job) {
-            $queue = $job->queue;
-            if (!in_array($queue, Conductor::SMART_QUEUES, true)) {
-                throw new \InvalidArgumentException('Invalid ordered queue destination');
-            }
-            $afterCommit = $afterCommit || $this->shouldDispatchAfterCommit($job);
-            $raw = $this->createPayload($job, $this->getQueue($queue));
-            $data = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
-            $data->ordered_key = $digest;
-            $data->ordered_queue = $queue;
-            $data->ordered_group = $group;
-            $payload = json_encode($data, JSON_THROW_ON_ERROR);
-            $entries[] = ['queue' => $this->getQueue($queue), 'payload' => $payload, 'id' => $data->uuid];
-        }
-
-        $push = function () use ($entries, $digest, $jobs) {
-            foreach ($entries as $i => $entry) {
-                $entries[$i]['payload'] = $this->withTiming($entry['payload']);
-            }
-            (new OrderedRedis($this->getConnection(), $digest))->enqueue($entries);
-            foreach ($entries as $i => $entry) {
-                $this->observe($entry['queue'], $entry['payload']);
-                $this->raiseJobQueuedEvent($entry['id'], $jobs[$i]);
-            }
-        };
-        if ($afterCommit && $this->container->bound('db.transactions')) {
-            $this->container->make('db.transactions')->addCallback($push);
-        } else {
-            $push();
-        }
+        Conductor::prepareJob($job, $queue);
     }
 
-    public function deleteReserved($queue, $job)
-    {
-        $data = $job->payload();
-        if (!isset($data['ordered_key'])) {
-            return parent::deleteReserved($queue, $job);
-        }
+    use InteractsWithOrderedQueue;
 
-        $key = $this->getQueue($queue);
-        $fifo = new OrderedRedis($this->getConnection(), $data['ordered_key']);
-        $fifo->finish($key, $data['uuid'], $job->getReservedJob(), $job->hasFailed(), $data['ordered_group'] ?? null);
+    protected function orderedPushed(string $key, string $payload): void
+    {
+        $this->observe($key, $payload);
     }
 
     private function observe(string $key, string $payload, bool $released = false): void
@@ -109,18 +69,7 @@ class ObservedRedisQueue extends RedisQueue
             return $id;
         }
 
-        $data = json_decode($payload, false, 512, JSON_THROW_ON_ERROR);
-        // A manual retry consumes one failure receipt and appends the unfinished chain.
-        // Only legacy failed heads still resume in place.
-        if ($queue !== $data->ordered_queue || !in_array($queue, Conductor::SMART_QUEUES, true)) {
-            throw new \InvalidArgumentException('Invalid ordered queue destination');
-        }
-        $key = $this->getQueue($queue);
-        $fifo = new OrderedRedis($this->getConnection(), $data->ordered_key);
-        $fifo->enqueue([['queue' => $key, 'payload' => $payload, 'id' => $data->uuid]], $data->retry_of ?? $data->uuid);
-        $this->observe($key, $payload);
-
-        return $data->uuid;
+        return $this->retryOrdered($payload, $queue);
     }
 
     /** Use the same availability timestamp in the payload and Redis delayed score, after commit. */

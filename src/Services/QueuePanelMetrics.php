@@ -16,7 +16,7 @@ final class QueuePanelMetrics
 
     private function key(int $minute): string
     {
-        return 'conductor:panel:v2:' . config('conductor.scope') . ':' . $minute;
+        return config('conductor.panel_prefix', 'conductor:panel').':v2:' . config('conductor.scope') . ':' . $minute;
     }
 
     /** One atomic update per event. Cap dimensions and mark truncated minutes explicitly. */

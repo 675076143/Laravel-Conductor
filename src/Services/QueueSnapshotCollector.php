@@ -106,7 +106,7 @@ return {redis.call('LLEN', KEYS[1]), redis.call('ZCARD', KEYS[2]),
     redis.call('LINDEX', KEYS[1], 0) or '', first[2] or '',
     redis.call('HGET', KEYS[4], KEYS[1]) or 0,
     redis.call('HGET', KEYS[4], KEYS[1] .. ':failed') or 0}
-LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor\Queue\OrderedRedis::COUNTS, intdiv($at, 1000));
+LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor\Queue\OrderedRedis::countsKey(), intdiv($at, 1000));
                         if (!is_array($values) || count($values) !== 9) {
                             throw new \UnexpectedValueException('Invalid queue snapshot response');
                         }

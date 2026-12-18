@@ -10,7 +10,10 @@ use Illuminate\Support\Str;
 
 final class QueueFailures
 {
-    private const INDEX = 'conductor:failures';
+    private function index(): string
+    {
+        return config('conductor.failure_prefix', 'conductor:failures');
+    }
 
     public function __construct(private Factory $queues) {}
 
@@ -26,7 +29,7 @@ final class QueueFailures
 
     private function key(string $id): string
     {
-        return self::INDEX.':'.$id;
+        return $this->index().':'.$id;
     }
 
     /** Keep the replay payload separate from the metadata read by the dashboard. */
@@ -62,14 +65,14 @@ redis.call('zremrangebyscore', KEYS[1], '-inf', ARGV[4])
 redis.call('zadd', KEYS[1], ARGV[5], ARGV[6])
 redis.call('expire', KEYS[1], ARGV[3])
 return 1
-LUA, 2, self::INDEX, $this->key($id), json_encode($row, JSON_THROW_ON_ERROR),
+LUA, 2, $this->index(), $this->key($id), json_encode($row, JSON_THROW_ON_ERROR),
             $job->getRawBody(), $ttl, $now - $ttl, $now, $id);
     }
 
     public function recent(int $page): array
     {
         $redis = $this->driver()->getConnection();
-        $ids = $redis->zrevrangebyscore(self::INDEX, '+inf', '('.(microtime(true) - self::retention()),
+        $ids = $redis->zrevrangebyscore($this->index(), '+inf', '('.(microtime(true) - self::retention()),
             ['limit' => [(max(1, $page) - 1) * 50, 51]]);
         if (!$ids) {
             return ['rows' => [], 'more' => false];

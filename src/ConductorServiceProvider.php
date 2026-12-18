@@ -26,11 +26,16 @@ final class ConductorServiceProvider extends ServiceProvider
         if (!config('conductor.enabled')) {
             return;
         }
-        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'conductor');
+        if (config('conductor.embedded')) {
+            return;
+        }
+        if (config('conductor.profile_table') === 'conductor_job_profiles') {
+            $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        }
         $this->commands([ObserveQueueSnapshot::class]);
         if (!$this->app->routesAreCached()) {
-            Route::prefix(config('conductor.path'))->name('conductor.')->group(function () {
+            Route::prefix(config('conductor.path'))->name(config('conductor.route_name').'.')->group(function () {
                 Route::get('metrics', MetricsController::class)->middleware(config('conductor.metrics_middleware'))->name('metrics');
                 Route::middleware(config('conductor.middleware'))->group(function () {
                     Route::get('/', QueuePanelController::class)->name('panel');

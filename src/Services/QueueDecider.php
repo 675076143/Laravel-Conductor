@@ -26,6 +26,11 @@ class QueueDecider
     // 缓存配置
     public const CACHE_TTL_MINUTES = 10; // 缓存10分钟
 
+    public static function cacheKey(string $jobClass): string
+    {
+        return config('conductor.decision_prefix', 'conductor:decision').':'.$jobClass;
+    }
+
     /**
      * 根据 Job 类名决定应该使用的队列
      *
@@ -36,7 +41,7 @@ class QueueDecider
     {
         try {
             // 尝试从缓存获取队列决策
-            $cacheKey = "conductor:decision:{$jobClass}";
+            $cacheKey = self::cacheKey($jobClass);
             $cachedQueue = Cache::get($cacheKey);
 
             if (in_array($cachedQueue, \Robin6750\LaravelConductor\Conductor::SMART_QUEUES, true)) {
@@ -45,7 +50,7 @@ class QueueDecider
 
             $profile = JobProfile::getSuccessProfile($jobClass);
             $queue = $profile ? self::decideQueueByProfile($profile) : self::QUEUE_DEFAULT;
-            Cache::put($cacheKey, $queue, self::CACHE_TTL_MINUTES * 60);
+            Cache::put($cacheKey, $queue, config('conductor.decision_ttl_seconds', self::CACHE_TTL_MINUTES * 60));
             return $queue;
         } catch (\Throwable) {
             return self::QUEUE_DEFAULT;
@@ -96,6 +101,11 @@ class QueueDecider
      */
     private static function isCriticalJob(string $jobClass): bool
     {
+        foreach (config('conductor.critical_prefixes', []) as $prefix) {
+            if ($prefix !== '' && str_starts_with($jobClass, $prefix)) {
+                return true;
+            }
+        }
         foreach (config('conductor.critical_patterns', []) as $pattern) {
             if ($pattern !== '' && str_contains($jobClass, $pattern)) {
                 return true;

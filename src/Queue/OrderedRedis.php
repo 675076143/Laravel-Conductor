@@ -8,22 +8,28 @@ use Illuminate\Redis\Connections\Connection;
 /** One active UUID per key. Only the current Laravel reservation can advance it. */
 final class OrderedRedis
 {
+    /** Default key only. Use countsKey() when the prefix is configurable. */
     public const COUNTS = 'conductor:ordered:counts';
 
     public function __construct(private Connection $redis, private string $digest)
     {
     }
 
+    public static function countsKey(): string
+    {
+        return config('conductor.ordered_prefix', 'conductor:ordered').':counts';
+    }
+
     private function keys(): array
     {
-        $base = 'conductor:ordered:'.$this->digest;
+        $base = config('conductor.ordered_prefix', 'conductor:ordered').':'.$this->digest;
 
-        return [$base.':head', $base.':waiting', self::COUNTS];
+        return [$base.':head', $base.':waiting', self::countsKey()];
     }
 
     private function retryKey(string $id): string
     {
-        return 'conductor:ordered:'.$this->digest.':retry:'.$id;
+        return config('conductor.ordered_prefix', 'conductor:ordered').':'.$this->digest.':retry:'.$id;
     }
 
     /** @param list<array{queue:string,payload:string,id:string}> $entries */

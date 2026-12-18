@@ -54,9 +54,9 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </style></head><body><main>
 @php $minutes = $minutes ?? 15; @endphp
 <nav><h1>队列监控</h1><div class="actions">
-<a href="{{ !empty($demo) ? '/conductor/routing' : route('conductor.routing', ['minutes'=>$minutes], false) }}">分发路由 ↗</a>
-<a href="{{ !empty($demo) ? '/conductor/profiles' : route('conductor.profiles', [], false) }}">任务画像 ↗</a>
-<a href="{{ !empty($demo) ? '/conductor/failed?demo=1' : route('conductor.failed', [], false) }}">失败任务 ↗</a>
+<a href="{{ !empty($demo) ? '/conductor/routing' : route(config('conductor.route_name').'.routing', ['minutes'=>$minutes], false) }}">分发路由 ↗</a>
+<a href="{{ !empty($demo) ? '/conductor/profiles' : route(config('conductor.route_name').'.profiles', [], false) }}">任务画像 ↗</a>
+<a href="{{ !empty($demo) ? '/conductor/failed?demo=1' : route(config('conductor.route_name').'.failed', [], false) }}">失败任务 ↗</a>
 </div></nav>
 @if (!$snapshot)
 <strong>暂无可用快照，请检查采集任务和共享缓存。</strong>

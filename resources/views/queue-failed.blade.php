@@ -26,7 +26,7 @@ dialog input[type=checkbox]{width:16px;height:16px;accent-color:#6942da;margin:0
 @media(max-width:480px){dialog form{padding:18px}.actions button{flex:1;padding:9px 6px}}
 p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}td:last-child,th:last-child{text-align:right}
 </style></head><body><main>
-<a href="{{ route('conductor.panel') }}">← 队列监控</a>
+<a href="{{ route(config('conductor.route_name').'.panel') }}">← 队列监控</a>
 @if (!empty($demo))<p class="notice">本地模拟数据 · 重试不会投递业务任务</p>
 @elseif (session('queue_retry_status'))<p class="notice" role="status">{{ session('queue_retry_status') }}</p>@endif
 <section>
@@ -50,7 +50,7 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 @if ($job['eligible'] && request()->user()?->can('retryConductor'))
 <button type="button" onclick="this.nextElementSibling.showModal()">↻ 重试</button>
 <dialog aria-labelledby="retry-title-{{ $loop->index }}" onclose="this.querySelector('form').reset();this.querySelector('[type=submit]').disabled=true">
-<form @if (!empty($demo)) method="dialog" @else method="post" action="{{ route('conductor.retry', ['id'=>$job['id']]) }}" @endif>
+<form @if (!empty($demo)) method="dialog" @else method="post" action="{{ route(config('conductor.route_name').'.retry', ['id'=>$job['id']]) }}" @endif>
 @if (empty($demo)) @csrf @endif
 <h2 id="retry-title-{{ $loop->index }}">
 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>

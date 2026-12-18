@@ -27,6 +27,9 @@ final class Conductor
      */
     public static function dispatchOrdered(ShouldQueue|array $job, string $key, ?string $queue = null): void
     {
+        if (!config('conductor.enabled')) {
+            throw new \LogicException('Enable Conductor on producers and workers before dispatching.');
+        }
         $jobs = is_array($job) ? $job : [$job];
         if (!$jobs || !array_is_list($jobs) || trim($key) === ''
             || ($queue !== null && !in_array($queue, self::SMART_QUEUES, true))) {
@@ -40,11 +43,11 @@ final class Conductor
             }
         }
         $driver = app('queue')->connection('redis');
-        if (!$driver instanceof \Robin6750\LaravelConductor\Queue\ObservedRedisQueue) {
-            throw new \LogicException('Ordered dispatch requires ObservedRedisQueue');
+        if (!$driver instanceof Queue\OrderedQueue) {
+            throw new \LogicException('Ordered dispatch requires an OrderedQueue driver');
         }
         foreach ($jobs as $item) {
-            self::prepareJob($item, $queue);
+            $driver->prepareOrderedJob($item, $queue);
         }
         $driver->ordered($jobs, $key);
     }
@@ -69,7 +72,7 @@ final class Conductor
         return $batch->onConnection('redis')->onQueue($queue);
     }
 
-    private static function prepareJob(object $job, ?string $queue): string
+    public static function prepareJob(object $job, ?string $queue): string
     {
         if (!config('conductor.enabled')) {
             throw new \LogicException('Enable Conductor on producers and workers before dispatching.');

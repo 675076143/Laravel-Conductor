@@ -10,7 +10,7 @@
 Laravel Conductor 根据任务画像选择 Redis 队列，并在一个面板里展示所有 Pod 的负载。<br>
 继续使用 Laravel 原生的 `queue:work`，无需安装 Horizon。
 
-![Conductor 将任务按画像或指定队列分发给多组消费者](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/conductor.svg)
+![Conductor 将任务按画像或指定队列分发给多组消费者](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/dispatch.png)
 
 **快速开始**　[Why not Horizon?](#why-not-horizon) · [安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
 **工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered)<br>
@@ -364,6 +364,30 @@ Conductor 监听 Laravel 的 JobFailed 事件，只收集名为 `redis` 的队�
 Laravel 自身的 failed_jobs 机制仍独立运行。避免再用 queue:retry 重放同一任务，这两个入口不共享去重记录。
 
 <a id="migration"></a>
+
+## 🔌 接入已有 Redis 队列
+
+从 1.1 起，如果你的应用已经有自己的 Redis 驱动、监控事件和失败重试入口，可以使用嵌入模式。以下配置适用于已经使用同一有序协议和画像表结构的应用。
+
+```php
+// config/conductor.php
+return [
+    'enabled' => true,
+    'embedded' => true,
+    'ordered_prefix' => 'smart_ordered',
+    'profile_table' => 'job_profiles',
+    'decision_prefix' => 'job_queue_decision',
+    'panel_prefix' => 'queue-panel',
+    'metrics_connection' => 'queue-panel',
+    'route_name' => 'smart-queue',
+];
+```
+
+嵌入模式仅注册配置和视图。应用负责路由、鉴权、采样、失败存储与队列事件。保留原有的失败仓库及重试入口，避免同一任务可从两个系统重放。自定义画像表由应用管理。
+
+自定义 Redis 驱动需要实现 `OrderedQueue`，引入 `InteractsWithOrderedQueue` 并在有序重试时调用 `retryOrdered`。这些接口沿用原始任务 UUID、分组和领取凭据。只改前缀无法转换其他格式的队列。
+
+滚动升级前，在隔离 Redis 验证旧版本投递、新版本确认以及反向流程。保持连接、Redis 前缀、队列名、业务键摘要和序列化类一致。若未验证协议兼容，请先排空旧任务。
 
 ## 🧭 从依赖 Horizon 的版本升级
 

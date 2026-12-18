@@ -15,7 +15,7 @@ final class QueuePanelController
     public function __invoke(Request $request): Response
     {
         try {
-            $snapshot = cache()->store('redis')->get('conductor:panel:v1');
+            $snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1');
         } catch (\Throwable) {
             $snapshot = null;
         }
@@ -27,13 +27,13 @@ final class QueuePanelController
         $end = $snapshot['metrics']['end'] ?? null;
         if ($end && $minutes !== 15) {
             try {
-                $snapshot['metrics'] = cache()->store('redis')->get("conductor:panel:v1:$end:$minutes");
+                $snapshot['metrics'] = cache()->store('redis')->get(config('conductor.panel_prefix').":v1:$end:$minutes");
             } catch (\Throwable) {
                 $snapshot['metrics'] = null;
             }
         }
 
-        if ($request->routeIs('conductor.routing')) {
+        if ($request->routeIs(config('conductor.route_name').'.routing')) {
             $map = QueueRoutingMap::build(
                 $snapshot['metrics']['routes'] ?? [],
                 (string) $request->query('job', ''),
@@ -58,7 +58,7 @@ final class QueuePanelController
         $profiles = JobProfile::query()
             ->when($search !== '', fn ($query) => $query->where('job_class', 'like', '%'.$search.'%'))
             ->orderByDesc($sort)->orderBy('id')->paginate(50)->appends(['q' => $search, 'sort' => $sort]);
-        $keys = $profiles->pluck('job_class')->map(fn ($name) => 'conductor:decision:'.$name)->all();
+        $keys = $profiles->pluck('job_class')->map(fn ($name) => \Robin6750\LaravelConductor\Services\QueueDecider::cacheKey($name))->all();
         try {
             $cached = $keys ? cache()->many($keys) : [];
         } catch (\Throwable) {
@@ -88,12 +88,12 @@ final class QueuePanelController
             $retryId = $failures->retry($id);
             $message = $retryId ? "已重新入队，新的 Job ID 为 $retryId。请关注执行结果。"
                 : '未重复投递。记录可能已过期、不可重试或已提交重试。';
-            logger()->info('conductor.retry', $audit + ['retry_id' => $retryId]);
+            logger()->info(config('conductor.route_name').'.retry', $audit + ['retry_id' => $retryId]);
         } catch (\Throwable $error) {
             logger()->warning('conductor.retry_unknown', $audit);
             $message = '无法确认重试结果，请核对 Conductor 重试记录，避免重复执行。';
         }
-        return redirect()->route('conductor.failed', ['page' => max(1, (int) $request->input('page', 1))])
+        return redirect()->route(config('conductor.route_name').'.failed', ['page' => max(1, (int) $request->input('page', 1))])
             ->with('queue_retry_status', $message);
     }
 }

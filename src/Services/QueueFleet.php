@@ -11,7 +11,7 @@ final class QueueFleet
 
     private static function key(): string
     {
-        return 'conductor:panel:fleet:' . config('conductor.scope');
+        return config('conductor.panel_prefix').':fleet:' . config('conductor.scope');
     }
 
     /** Idle workers also emit Looping. Never return a value to the halting event dispatcher. */
@@ -50,7 +50,7 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
     {
         $members = Redis::connection(config('conductor.metrics_connection'))->zrangebyscore(self::key(), time() - 89, '+inf', ['withscores' => true]);
         $plans = config('conductor.pools', []);
-        $report = $this->summarize($members, $rows, $metrics, $plans);
+        $report = $this->summarize($members, $rows, $metrics, $plans, config('conductor.pool_aliases', []));
         try {
             $cache = cache()->store('redis');
             $key = self::key().':idle:v1';
@@ -82,7 +82,7 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
         return $report;
     }
 
-    public function summarize(array $members, array $rows, ?array $metrics, array $plans = []): array
+    public function summarize(array $members, array $rows, ?array $metrics, array $plans = [], array $aliases = []): array
     {
         $pods = $instances = $listeners = $capacity = [];
         $shared = [];
@@ -117,7 +117,7 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
             }
         }
         foreach ($instances as $key => $instance) {
-            $role = $instance['container'];
+            $role = $aliases[$instance['container']] ?? $instance['container'];
             $instances[$key]['role'] = $role;
             if (isset($pools[$role])) {
                 ++$pools[$role]['pods'];
