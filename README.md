@@ -1,12 +1,28 @@
-# Laravel Conductor
+# 🎛️ Laravel Conductor
 
-Laravel Conductor 为 Laravel Redis 队列提供基于任务画像的路由、按业务键串行执行的任务组，以及一个跨 Pod 的监控面板。你可以继续使用 Laravel 的 `queue:work`，无需安装 Horizon。
+[![Packagist](https://img.shields.io/packagist/v/robin6750/laravel-conductor?include_prereleases&color=6756cf&logo=packagist)](https://packagist.org/packages/robin6750/laravel-conductor)
+![PHP](https://img.shields.io/badge/PHP-%5E8.1-5865a5?logo=php&logoColor=white)
+![Laravel](https://img.shields.io/badge/Laravel-%5E8.83.29-ff4438?logo=laravel&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-PhpRedis-bb3244?logo=redis&logoColor=white)
 
-[通用队列](#queues) · [安装](#installation) · [任务画像](#profiles) · [投递任务](#dispatching) · [有序任务](#ordered) · [在 Kubernetes 中扩缩容](#scaling) · [监控面板](#dashboard) · [失败与重试](#failures)
+**让不同业务共享消费者，让同一业务对象的更新保持顺序。**
 
-## 简介
+Laravel Conductor 根据任务画像选择 Redis 队列，并在一个面板里展示所有 Pod 的负载。<br>
+继续使用 Laravel 原生的 `queue:work`，无需安装 Horizon。
 
-假设你的应用需要发送通知、生成缩略图和导出报表。起初，一个队列就够了。后来，一份耗时几分钟的报表让后面的通知也等了几分钟。你可以给报表单独开一条队列。但随着功能增加，如果每种任务都需要自己的消费者，大量进程就会在等待下一条消息时一直占用内存。
+![Conductor 将任务按画像或指定队列分发给多组消费者](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/conductor.svg)
+
+**快速开始**　[安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
+**工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered)<br>
+**生产运维**　[集群扩缩容](#scaling) · [失败与重试](#failures) · [从 Horizon 迁移](#migration)
+
+---
+
+## 💡 简介
+
+假设你的应用需要发送通知、生成缩略图和导出报表。起初，一个队列就够了。后来，一份耗时几分钟的报表让后面的通知也等了几分钟。
+
+你可以给报表单独开一条队列。但随着功能增加，如果每种任务都需要自己的消费者，大量进程就会在等待下一条消息时一直占用内存。
 
 使用 Conductor，你可以让执行特征相近的任务共用消费者。对于已知的长任务，也可以在投递时直接指定队列。
 
@@ -21,11 +37,15 @@ Conductor::dispatch(new ExportReport($report), 'long-running');
 
 <a id="queues"></a>
 
-## 从专用队列到通用队列
+## 🧩 从专用队列到通用队列
 
-假设你为订单、商品和库存分别创建了 `order-export`、`product-export` 和 `inventory-export` 三条队列，每条队列由两个进程消费。如果此刻只有订单需要导出，即使另外四个进程都空闲，订单也只能由两个进程处理。
+假设你为订单、商品和库存分别创建了 `order-export`、`product-export` 和 `inventory-export` 三条队列，每条队列由两个进程消费。
 
-如果三种导出的内存需求、执行时间和下游限制相近，可以把它们都投递到 `long-running`。保留原来的六个进程时，任意一个空闲进程都能领取下一份导出。低峰时，你也可以根据三种导出的合计负载减少进程数。
+如果此刻只有订单需要导出，即使另外四个进程都空闲，订单也只能由两个进程处理。
+
+如果三种导出的内存需求、执行时间和下游限制相近，可以把它们都投递到 `long-running`。保留原来的六个进程时，任意一个空闲进程都能领取下一份导出。
+
+低峰时，你也可以根据三种导出的合计负载减少进程数。
 
 **任务类描述要做什么，队列决定哪些消费者可以处理它。** 合并队列后，你仍然可以在面板中分别查看每种导出的吞吐量、耗时和失败情况。
 
@@ -35,30 +55,36 @@ Conductor 提供六条通用队列。前四条可由画像自动选择，所有�
 
 | 队列 | 适合的任务 | 自动选择条件，按匹配顺序排列 |
 | --- | --- | --- |
-| `critical` | 对等待时间敏感的告警 | 任务标识包含 `critical_patterns` 中的关键字 |
-| `high-memory` | 解码大图、生成大型工作簿 | 加权内存峰值超过 300 MiB |
-| `long-running` | 批量导出、生成报表 | 加权执行时间超过 20 秒 |
-| `smart-default` | 常规短任务、尚无画像的任务 | 无可用画像，或以上条件均未命中 |
-| `high-cpu` | 视频转码、计算密集型转换 | 仅显式指定 |
-| `io` | 调用外部 API、传输文件 | 仅显式指定 |
+| 🚨 `critical` | 对等待时间敏感的告警 | 任务标识包含 `critical_patterns` 中的关键字 |
+| 🧠 `high-memory` | 解码大图、生成大型工作簿 | 加权内存峰值超过 300 MiB |
+| ⏳ `long-running` | 批量导出、生成报表 | 加权执行时间超过 20 秒 |
+| ⚡ `smart-default` | 常规短任务、尚无画像的任务 | 无可用画像，或以上条件均未命中 |
+| ⚙️ `high-cpu` | 视频转码、计算密集型转换 | 仅显式指定 |
+| 🌐 `io` | 调用外部 API、传输文件 | 仅显式指定 |
 
-队列名不会改变进程的资源上限或调度优先级。例如，要让告警不受报表积压影响，请为 `critical` 保留独立消费者。要限制大图处理的内存占用，可以减少每个 Pod 中消费 `high-memory` 的进程数。
+队列名不会改变进程的资源上限或调度优先级。
+
+例如，要让告警不受报表积压影响，请为 `critical` 保留独立消费者。要限制大图处理的内存占用，可以减少每个 Pod 中消费 `high-memory` 的进程数。
 
 如果某个租户需要独占容量，或第三方服务限制了并发请求数，仍可使用 Laravel 原生投递方式保留专用队列，并单独配置容量或限流。仅要求同一业务对象按序更新时，可以使用[有序任务](#ordered)。
 
 <a id="installation"></a>
 
-## 安装
+## 📦 安装
 
-Conductor 支持 PHP 8.1 及以上的 PHP 8 版本、Laravel 8.83.29 及之后的 8.x 版本 和 PhpRedis。请准备关系数据库、名为 `redis` 的队列连接和同名缓存存储。每个应用和环境应使用独立前缀。
+Conductor 支持 PHP 8.1 及以上的 PHP 8 版本、Laravel 8.83.29 及之后的 8.x 版本和 PhpRedis。
+
+请准备关系数据库、名为 `redis` 的队列连接和同名缓存存储。每个应用和环境应使用独立前缀。
 
 > [!IMPORTANT]
-> Laravel 8 已结束安全支持。当前版本在 PHP 8.3、Laravel 8.83.29、Redis 7 和 SQLite 下验证。请使用单实例或单主从组 Redis。有序任务使用跨键 Lua 脚本，不支持 Redis Cluster 跨槽操作。
+> Laravel 8 已结束安全支持。
+>
+> 当前版本在 PHP 8.3、Laravel 8.83.29、Redis 7 和 SQLite 下验证。请使用单实例或单主从组 Redis。有序任务使用跨键 Lua 脚本，不支持 Redis Cluster 跨槽操作。
 
-通过 [Packagist](https://packagist.org/packages/robin6750/laravel-conductor) 安装开发版并发布配置文件。请将 `composer.lock` 提交到版本库，以便各节点安装同一版本。
+通过 [Packagist](https://packagist.org/packages/robin6750/laravel-conductor) 安装 1.x 版本并发布配置文件。请将 `composer.lock` 提交到版本库，以便各节点安装同一版本。
 
 ```bash
-composer require robin6750/laravel-conductor:dev-main
+composer require robin6750/laravel-conductor:^1.0
 php artisan vendor:publish --tag=conductor-config
 ```
 
@@ -104,7 +130,7 @@ $schedule->command('conductor:snapshot')
 
 <a id="dispatching"></a>
 
-## 投递任务
+## 🚀 投递任务
 
 任务实现 Laravel 的 `ShouldQueue` 并使用 `Illuminate\Bus\Queueable`。示例中的 Job 为应用自定义类。
 
@@ -120,9 +146,11 @@ Conductor::dispatch(new RenderPreview($id), 'high-memory')->afterCommit();
 
 <a id="profiles"></a>
 
-## 任务画像
+## 📊 任务画像
 
-当你调用 `Conductor::dispatch` 时，Conductor 会为任务添加 `ProfileJob` 中间件。每次执行结束后，中间件将耗时、内存峰值、成功和失败次数写入 `conductor_job_profiles` 表。主动释放回队的尝试不计入画像。共享该表的 Pod 可以利用其他 Pod 已采集的样本。
+当你调用 `Conductor::dispatch` 时，Conductor 会为任务添加 `ProfileJob` 中间件。
+
+每次执行结束后，中间件将耗时、内存峰值、成功和失败次数写入 `conductor_job_profiles` 表。主动释放回队的尝试不计入画像。共享该表的 Pod 可以利用其他 Pod 已采集的样本。
 
 ### 画像如何影响下一次投递
 
@@ -150,13 +178,17 @@ public function getProfileIdentifier(): string
 }
 ```
 
-请使用数量有限、稳定的标识，避免包含用户数据、令牌或请求 ID。默认关键字为 `Critical`、`Urgent`、`Emergency`、`Alert` 和 `RealTime`，匹配区分大小写。可以在 `config/conductor.php` 中调整 `critical_patterns`。
+请使用数量有限、稳定的标识，避免包含用户数据、令牌或请求 ID。
 
-自动路由按任务标识缓存 10 分钟，包括首次选择的 `smart-default`。在 `/conductor/profiles` 查看当前画像推算的队列和缓存值，在 `/conductor/routing` 核对实际投递路径。
+默认关键字为 `Critical`、`Urgent`、`Emergency`、`Alert` 和 `RealTime`，匹配区分大小写。可以在 `config/conductor.php` 中调整 `critical_patterns`。
+
+自动路由按任务标识缓存 10 分钟，包括首次选择的 `smart-default`。
+
+在 `/conductor/profiles` 查看当前画像推算的队列和缓存值，在 `/conductor/routing` 核对实际投递路径。
 
 <a id="ordered"></a>
 
-## 有序任务
+## 🔗 有序任务
 
 假设一份文档必须先解析、再建立索引，最后才能发布。将这三个任务作为一组投递，并让后续的预览刷新使用同一个键。
 
@@ -188,9 +220,11 @@ Redis 按原子入队的先后顺序放行同一键的任务。即使有多个 P
 
 <a id="scaling"></a>
 
-## 在 Kubernetes 中扩缩容
+## ☸️ 在 Kubernetes 中扩缩容
 
-[Horizon 的自动平衡策略](https://laravel.com/docs/12.x/horizon#balancing-strategies) 可以根据队列负载调整一个 Supervisor 管理的进程分配。Kubernetes 的 HPA 则调整整个 Deployment 的副本数。如果每个 Pod 都运行同一套消费者，增加副本时，空闲队列的最低进程数也会一起增加。
+[Horizon 的自动平衡策略](https://laravel.com/docs/12.x/horizon#balancing-strategies) 可以根据队列负载调整一个 Supervisor 管理的进程分配。
+
+Kubernetes 的 HPA 则调整整个 Deployment 的副本数。如果每个 Pod 都运行同一套消费者，增加副本时，空闲队列的最低进程数也会一起增加。
 
 ### 一次报表导出高峰
 
@@ -225,7 +259,11 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 同一消费组的多条队列随 Pod 一起扩容，因此面板采用最大的副本缺口。缩容时还会检查最近 60 分钟内的有效峰值和采样连续性。出现失败、回队或领取超时等情况时会暂缓缩容。每次最多建议减少一个 Pod，至少保留两个。
 
-默认消费组为 `smart-worker`。独立部署时，为每个 Deployment 设置不同的 `CONDUCTOR_POOL`，并在采集端的 `config/conductor.php` 中声明对应的 `pools`。例如，将导出 Deployment 的环境变量设为 `CONDUCTOR_POOL=exports`。以下配置描述每个 Pod 运行一个导出进程的情况，`maxProcesses` 表示每个 Pod 的进程上限。配置本身不会启动进程。
+默认消费组为 `smart-worker`。
+
+独立部署时，为每个 Deployment 设置不同的 `CONDUCTOR_POOL`，并在采集端的 `config/conductor.php` 中声明对应的 `pools`。例如，将导出 Deployment 的环境变量设为 `CONDUCTOR_POOL=exports`。
+
+以下配置描述每个 Pod 运行一个导出进程的情况，`maxProcesses` 表示每个 Pod 的进程上限。配置本身不会启动进程。
 
 ```php
 'pools' => [
@@ -251,7 +289,7 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 <a id="dashboard"></a>
 
-## 监控面板
+## 📈 监控面板
 
 以下截图由真实 Blade 页面渲染，使用模拟任务和负载数据。
 
@@ -259,19 +297,19 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 先看待处理趋势，再对照入队和完成速率、端到端 P99 以及消费组的扩缩容建议。
 
-![队列总览、吞吐折线图与 Pod 建议](docs/screenshots/overview.png)
+![队列总览、吞吐折线图与 Pod 建议](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/overview.png)
 
 ### 分发路由
 
 查看每种 Job 实际进入的队列，区分自动选择与显式指定。
 
-![任务到资源池的分发路径](docs/screenshots/routing.png)
+![任务到资源池的分发路径](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/routing.png)
 
-### 任务画像
+### 📊 任务画像
 
 将加权耗时、内存峰值与缓存路由放在一起，判断任务为什么进入某个资源池。
 
-![任务画像与缓存路由](docs/screenshots/profiles.png)
+![任务画像与缓存路由](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/profiles.png)
 
 | 路径 | 内容 |
 | --- | --- |
@@ -281,25 +319,35 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 | /conductor/failed | Redis 失败记录、异常类型和手工重试 |
 | /conductor/metrics | Prometheus 文本指标 |
 
-历史图表只统计已结束的分钟，可选 5、15、30、60 分钟。执行时间从开始消费计时，端到端耗时从首次入队计时，包含等待、延迟及自动重试。分位数由直方图估算。容器 CPU 和内存读取 Linux cgroup，缺失时不能视作零。长时间运行的任务可能暂时无法发送 worker 心跳。
+历史图表只统计已结束的分钟，可选 5、15、30、60 分钟。执行时间从开始消费计时，端到端耗时从首次入队计时，包含等待、延迟及自动重试。分位数由直方图估算。
+
+容器 CPU 和内存读取 Linux cgroup，缺失时不能视作零。长时间运行的任务可能暂时无法发送 worker 心跳。
 
 <a id="failures"></a>
 
-## 失败与重试
+## 🔄 失败与重试
 
-Conductor 监听 Laravel 的 JobFailed 事件，只收集名为 `redis` 的队列连接上有 UUID 的 Redis Job。关闭面板指标采样仍保留失败记录。记录和有序组恢复数据放在队列 Redis，默认保留 10080 分钟（7 天）。失败量大或载荷较大时请评估 Redis 容量。失败载荷包含业务数据，须限制 Redis 访问。列表只读取摘要，不向浏览器发送异常正文、堆栈或序列化任务。
+Conductor 监听 Laravel 的 JobFailed 事件，只收集名为 `redis` 的队列连接上有 UUID 的 Redis Job。关闭面板指标采样仍保留失败记录。
 
-手动重试使用新 UUID，尝试次数从头计算，保留原有的绝对 retryUntil 截止时间。已过期的任务不能重试。每条记录只能通过面板领取一次重试资格。若推送结果不确定，状态显示“待核实”，请用新 UUID 检查执行情况。Laravel 自身的 failed_jobs 机制仍独立运行。避免再用 queue:retry 重放同一任务，这两个入口不共享去重记录。
+记录和有序组恢复数据放在队列 Redis，默认保留 10080 分钟（7 天）。失败量大或载荷较大时请评估 Redis 容量。失败载荷包含业务数据，须限制 Redis 访问。列表只读取摘要，不向浏览器发送异常正文、堆栈或序列化任务。
+
+手动重试使用新 UUID，尝试次数从头计算，保留原有的绝对 retryUntil 截止时间。
+
+已过期的任务不能重试。
+
+每条记录只能通过面板领取一次重试资格。若推送结果不确定，状态显示“待核实”，请用新 UUID 检查执行情况。
+
+Laravel 自身的 failed_jobs 机制仍独立运行。避免再用 queue:retry 重放同一任务，这两个入口不共享去重记录。
 
 <a id="migration"></a>
 
-## 从依赖 Horizon 的版本升级
+## 🧭 从依赖 Horizon 的版本升级
 
 - 先确保目标队列都有原生 worker 接管。包仍会注册 Redis 连接器，不能与另一个接管同一连接器的包同时使用。
 - 旧 Horizon 的失败历史不会自动导入。升级前处理需要恢复的旧失败组，并确认没有其他服务依赖 Horizon。宿主应用直接引用的 Horizon 服务、路由鉴权和进程配置需要自行迁移。
 - 保持 Redis 库和前缀不变。在切换期间暂停有序投递并排空在途任务，生产者和消费者使用相同版本。升级后重启常驻进程并刷新配置与路由缓存。无需新增数据库迁移。
 
-## 集成测试
+## 🧪 集成测试
 
 在包根目录安装依赖，准备 PHP SQLite 扩展和独立 Redis 7 实例。以下示例使用本地 Unix socket 和随机键前缀。不要连接生产 Redis。
 
