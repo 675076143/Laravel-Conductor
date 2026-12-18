@@ -1,0 +1,5 @@
+/vendor/
+/composer.lock
+/bootstrap/
+/storage/
+.env*
