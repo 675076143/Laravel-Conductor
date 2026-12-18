@@ -1,9 +1,9 @@
 <?php
 
-namespace Conductor\Console;
+namespace Robin6750\LaravelConductor\Console;
 
-use Conductor\Services\QueueSnapshotCollector;
-use Conductor\Services\QueuePanelMetrics;
+use Robin6750\LaravelConductor\Services\QueueSnapshotCollector;
+use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 use Illuminate\Console\Command;
 
 class ObserveQueueSnapshot extends Command
@@ -35,7 +35,7 @@ class ObserveQueueSnapshot extends Command
         }
         if (config('conductor.panel_metrics')) {
             try {
-                $fleet = app(\Conductor\Services\QueueFleet::class)->snapshot($result['snapshots'], $metrics);
+                $fleet = app(\Robin6750\LaravelConductor\Services\QueueFleet::class)->snapshot($result['snapshots'], $metrics);
             } catch (\Throwable) {
                 // No heartbeat data is distinct from zero consumers.
             }
@@ -51,7 +51,7 @@ class ObserveQueueSnapshot extends Command
                 $previous = [];
             }
             $store->put('conductor:panel:v1', [
-                'backlog' => \Conductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous),
+                'backlog' => \Robin6750\LaravelConductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous),
                 'collector' => config('conductor.pod_name'),
                 'time' => $sampleAt, 'metrics' => $metrics, 'fleet' => $fleet,
                 'rows' => array_map(static fn (array $row) => array_intersect_key($row, $columns), $result['snapshots']),

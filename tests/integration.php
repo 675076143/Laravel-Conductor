@@ -1,9 +1,9 @@
 <?php
 
-use Conductor\Conductor;
-use Conductor\ConductorServiceProvider;
-use Conductor\Http\MetricsController;
-use Conductor\Models\JobProfile;
+use Robin6750\LaravelConductor\Conductor;
+use Robin6750\LaravelConductor\ConductorServiceProvider;
+use Robin6750\LaravelConductor\Http\MetricsController;
+use Robin6750\LaravelConductor\Models\JobProfile;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Http\Request;
@@ -63,7 +63,7 @@ $app->boot();
 $app['router']->getRoutes()->refreshNameLookups();
 (require glob(dirname(__DIR__).'/database/migrations/*.php')[0])->up();
 checkOrder(!class_exists('Laravel\\Horizon\\RedisQueue'), 'Run this suite without Horizon installed');
-$failures = app(\Conductor\Services\QueueFailures::class);
+$failures = app(\Robin6750\LaravelConductor\Services\QueueFailures::class);
 $q = $app['queue']->connection('redis');
 $redis = $app['redis']->connection();
 $cache = $app['cache'];
@@ -95,14 +95,14 @@ foreach (['d','e','f','g'] as $name) {
 Conductor::dispatchOrdered(new ExampleTask('other'), 'other', 'io');
 take($q, 'other')->delete();
 checkOrder(!$q->pop('io') && !$q->pop('critical'), 'premature delivery');
-$count = fn ($field) => (int) $redis->hget(\Conductor\Queue\OrderedRedis::COUNTS, $prefix.'queues:'.$field);
+$count = fn ($field) => (int) $redis->hget(\Robin6750\LaravelConductor\Queue\OrderedRedis::COUNTS, $prefix.'queues:'.$field);
 checkOrder($count('io') === 1 && $count('critical') === 1, 'waiting counts');
 $original = $x->payload()['queue_observation']['first_enqueued_at_ms'];
 Illuminate\Support\Carbon::setTestNow(now()->addSeconds(15));
 $x->release(0);
 $x->delete();
 $x = take($q, 'order1');
-$after = \Conductor\Services\QueueJobContext::describe($x, 'redis');
+$after = \Robin6750\LaravelConductor\Services\QueueJobContext::describe($x, 'redis');
 checkOrder($after['first_enqueued_at_ms'] === $original && $after['enqueued_at_ms'] >= $original + 15000, 'release reset first enqueue');
 Illuminate\Support\Carbon::setTestNow();
 checkOrder(!$q->pop('io'), 'stale ack');
@@ -248,7 +248,7 @@ $app['events']->dispatch(new Illuminate\Queue\Events\JobProcessing('redis', $ite
 $item->fire();
 $app['events']->dispatch(new Illuminate\Queue\Events\JobProcessed('redis', $item));
 checkOrder(JobProfile::firstOrFail()->success_count === 1, 'profile');
-$report = app(\Conductor\Services\QueuePanelMetrics::class)->report(time() + 60);
+$report = app(\Robin6750\LaravelConductor\Services\QueuePanelMetrics::class)->report(time() + 60);
 $summary = $report['groups']['queues']['redis / smart-default'] ?? [];
 checkOrder(($summary['done'] ?? 0) === 1 && $summary['runtime_ms']['n'] === 1
     && $summary['end_to_end_ms']['n'] === 1, 'execution and end-to-end histograms');
@@ -262,7 +262,7 @@ take($q, 'second', 'smart-default')->delete();
 checkOrder(!$q->pop('smart-default'), 'batch members published once');
 $metrics = new MetricsController();
 checkOrder($metrics()->status() === 503, 'no snapshot');
-$command = $app->make(\Conductor\Console\ObserveQueueSnapshot::class);
+$command = $app->make(\Robin6750\LaravelConductor\Console\ObserveQueueSnapshot::class);
 $command->setLaravel($app);
 $tester = new Symfony\Component\Console\Tester\CommandTester($command);
 checkOrder($tester->execute([]) === 0, $tester->getDisplay());

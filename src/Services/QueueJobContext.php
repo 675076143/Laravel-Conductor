@@ -1,6 +1,6 @@
 <?php
 
-namespace Conductor\Services;
+namespace Robin6750\LaravelConductor\Services;
 
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Str;
@@ -52,7 +52,7 @@ class QueueJobContext
                 $fields['smart_route'] = self::$routes[$job];
                 unset(self::$routes[$job]);
             }
-            if ($job instanceof \Conductor\CommandLabel) {
+            if ($job instanceof \Robin6750\LaravelConductor\CommandLabel) {
                 $fields['command'] = strtok($job->commandLabel(), " \t\r\n");
             }
             return $fields ? ['queue_observation' => $fields] : [];

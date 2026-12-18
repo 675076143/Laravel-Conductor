@@ -1,8 +1,8 @@
 <?php
 
-namespace Conductor\Services;
+namespace Robin6750\LaravelConductor\Services;
 
-use Conductor\Models\JobProfile;
+use Robin6750\LaravelConductor\Models\JobProfile;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -39,7 +39,7 @@ class QueueDecider
             $cacheKey = "conductor:decision:{$jobClass}";
             $cachedQueue = Cache::get($cacheKey);
 
-            if (in_array($cachedQueue, \Conductor\Conductor::SMART_QUEUES, true)) {
+            if (in_array($cachedQueue, \Robin6750\LaravelConductor\Conductor::SMART_QUEUES, true)) {
                 return $cachedQueue;
             }
 

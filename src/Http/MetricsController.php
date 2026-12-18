@@ -1,9 +1,9 @@
 <?php
 
-namespace Conductor\Http;
+namespace Robin6750\LaravelConductor\Http;
 
-use Conductor\Services\QueueBacklog;
-use Conductor\Conductor;
+use Robin6750\LaravelConductor\Services\QueueBacklog;
+use Robin6750\LaravelConductor\Conductor;
 use Illuminate\Http\Response;
 
 final class MetricsController

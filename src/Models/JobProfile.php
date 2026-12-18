@@ -1,6 +1,6 @@
 <?php
 
-namespace Conductor\Models;
+namespace Robin6750\LaravelConductor\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;

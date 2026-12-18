@@ -1,6 +1,6 @@
 <?php
 
-namespace Conductor\Services;
+namespace Robin6750\LaravelConductor\Services;
 
 final class QueueIdleCapacity
 {

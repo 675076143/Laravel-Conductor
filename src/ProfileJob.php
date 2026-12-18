@@ -1,8 +1,8 @@
 <?php
 
-namespace Conductor;
+namespace Robin6750\LaravelConductor;
 
-use Conductor\Models\JobProfile;
+use Robin6750\LaravelConductor\Models\JobProfile;
 use Illuminate\Events\CallQueuedListener;
 use Illuminate\Notifications\SendQueuedNotifications;
 

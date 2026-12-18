@@ -1,15 +1,15 @@
 <?php
 
-namespace Conductor\Queue;
+namespace Robin6750\LaravelConductor\Queue;
 
-use Conductor\ShouldQueueSmart;
-use Conductor\Services\QueueJobContext;
-use Conductor\Conductor;
+use Robin6750\LaravelConductor\ShouldQueueSmart;
+use Robin6750\LaravelConductor\Services\QueueJobContext;
+use Robin6750\LaravelConductor\Conductor;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Events\CallQueuedListener;
 use Illuminate\Support\Carbon;
 use Illuminate\Queue\RedisQueue;
-use Conductor\QueueObserver;
+use Robin6750\LaravelConductor\QueueObserver;
 
 class ObservedRedisQueue extends RedisQueue
 {

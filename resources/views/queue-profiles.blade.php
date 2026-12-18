@@ -49,7 +49,7 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 @php
     $name = $profile->job_class;
     $artisan = str_starts_with($name, 'artisan:');
-    $queue = \Conductor\Services\QueueDecider::decideQueueByProfile($profile);
+    $queue = \Robin6750\LaravelConductor\Services\QueueDecider::decideQueueByProfile($profile);
     $reason = !$profile->is_active ? '未启用' : (!$profile->success_count ? '暂无成功样本' : match ($queue) {
         'critical' => '关键任务', 'high-memory' => '内存超过阈值', 'long-running' => '耗时超过阈值', default => '默认规则',
     });
@@ -76,7 +76,7 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 @if ($profiles->nextPageUrl())<a href="{{ $profiles->nextPageUrl() }}">下一页</a>@endif
 </footer>
 <details><summary>如何理解画像与分发？</summary>
-<p>自动分发优先读取缓存。画像启用且有成功记录时，依次判断关键任务、加权峰值超过 {{ \Conductor\Services\QueueDecider::MEMORY_THRESHOLD_MB }} MiB、加权耗时超过 {{ \Conductor\Services\QueueDecider::DURATION_THRESHOLD_SEC }} 秒，其他情况进入 smart-default。</p>
+<p>自动分发优先读取缓存。画像启用且有成功记录时，依次判断关键任务、加权峰值超过 {{ \Robin6750\LaravelConductor\Services\QueueDecider::MEMORY_THRESHOLD_MB }} MiB、加权耗时超过 {{ \Robin6750\LaravelConductor\Services\QueueDecider::DURATION_THRESHOLD_SEC }} 秒，其他情况进入 smart-default。</p>
 <p>最新样本权重为 30%，包含异常尝试。内存为 PHP 进程峰值。次数按画像中间件返回或抛出异常统计，回队也可能正常返回，最终失败数请看队列事件。</p>
 </details>
 </main></body></html>

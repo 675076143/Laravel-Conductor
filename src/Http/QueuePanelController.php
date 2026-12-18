@@ -1,11 +1,11 @@
 <?php
 
-namespace Conductor\Http;
+namespace Robin6750\LaravelConductor\Http;
 
-use Conductor\Models\JobProfile;
-use Conductor\Services\QueueFailures;
-use Conductor\Services\QueueRoutingMap;
-use Conductor\Services\QueuePanelMetrics;
+use Robin6750\LaravelConductor\Models\JobProfile;
+use Robin6750\LaravelConductor\Services\QueueFailures;
+use Robin6750\LaravelConductor\Services\QueueRoutingMap;
+use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;

@@ -64,7 +64,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <div class="toolbar"><small class="live">采样于 {{ date('Y-m-d H:i:s T', $snapshot['time']) }} · 每分钟刷新
 @if (time() - $snapshot['time'] > 90)<strong>采样已过期</strong>@endif</small>
 <div class="periods" aria-label="消费统计范围">
-@foreach (\Conductor\Services\QueuePanelMetrics::WINDOWS as $range)
+@foreach (\Robin6750\LaravelConductor\Services\QueuePanelMetrics::WINDOWS as $range)
 <a href="?minutes={{ $range }}&amp;memory={{ rawurlencode(is_string($memoryScope ?? null) ? $memoryScope : 'all') }}" @if ($minutes === $range) aria-current="true" @endif>近 {{ $range }} 分钟</a>
 @endforeach
 </div></div>

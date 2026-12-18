@@ -1,12 +1,12 @@
 <?php
 
-namespace Conductor;
+namespace Robin6750\LaravelConductor;
 
-use Conductor\Services\QueueFleet;
-use Conductor\Services\QueueJobContext as Context;
-use Conductor\Services\QueuePanelMetrics;
+use Robin6750\LaravelConductor\Services\QueueFleet;
+use Robin6750\LaravelConductor\Services\QueueJobContext as Context;
+use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 use Illuminate\Queue\Events\{JobProcessing, JobProcessed, JobFailed, JobExceptionOccurred, Looping};
-use Conductor\Services\QueueFailures;
+use Robin6750\LaravelConductor\Services\QueueFailures;
 
 final class QueueObserver
 {

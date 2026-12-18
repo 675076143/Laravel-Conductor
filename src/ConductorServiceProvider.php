@@ -1,12 +1,12 @@
 <?php
 
-namespace Conductor;
+namespace Robin6750\LaravelConductor;
 
-use Conductor\Console\ObserveQueueSnapshot;
-use Conductor\Http\MetricsController;
-use Conductor\Http\QueuePanelController;
-use Conductor\Queue\ObservedRedisQueue;
-use Conductor\Services\QueueJobContext;
+use Robin6750\LaravelConductor\Console\ObserveQueueSnapshot;
+use Robin6750\LaravelConductor\Http\MetricsController;
+use Robin6750\LaravelConductor\Http\QueuePanelController;
+use Robin6750\LaravelConductor\Queue\ObservedRedisQueue;
+use Robin6750\LaravelConductor\Services\QueueJobContext;
 use Illuminate\Queue\Queue;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Support\Facades\Route;

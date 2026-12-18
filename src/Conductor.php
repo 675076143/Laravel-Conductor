@@ -1,14 +1,14 @@
 <?php
 
-namespace Conductor;
+namespace Robin6750\LaravelConductor;
 
 use Illuminate\Bus\PendingBatch;
 use Illuminate\Support\Collection;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Foundation\Bus\PendingDispatch;
-use Conductor\Services\QueueJobContext;
-use Conductor\Services\QueueDecider;
+use Robin6750\LaravelConductor\Services\QueueJobContext;
+use Robin6750\LaravelConductor\Services\QueueDecider;
 
 final class Conductor
 {
@@ -40,7 +40,7 @@ final class Conductor
             }
         }
         $driver = app('queue')->connection('redis');
-        if (!$driver instanceof \Conductor\Queue\ObservedRedisQueue) {
+        if (!$driver instanceof \Robin6750\LaravelConductor\Queue\ObservedRedisQueue) {
             throw new \LogicException('Ordered dispatch requires ObservedRedisQueue');
         }
         foreach ($jobs as $item) {

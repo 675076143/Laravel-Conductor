@@ -63,7 +63,7 @@ Conductor 可以减少大型单体需要常驻的进程数量。单个 worker �
 
 ```bash
 composer config repositories.conductor vcs https://github.com/675076143/Laravel-Conductor.git
-composer require lf/laravel-conductor:dev-main
+composer require robin6750/laravel-conductor:dev-main
 php artisan vendor:publish --tag=conductor-config
 ```
 
@@ -95,14 +95,14 @@ php artisan queue:work redis --queue=critical,smart-default,io,high-cpu,high-mem
 任务实现 Laravel 的 `ShouldQueue` 并使用 `Illuminate\Bus\Queueable`。示例中的 Job 为应用自定义类。
 
 ```php
-use Conductor\Conductor;
+use Robin6750\LaravelConductor\Conductor;
 
 Conductor::dispatch(new IndexDocument($id));
 Conductor::dispatch(new ExportReport($id), 'long-running')->delay(now()->addMinute());
 Conductor::dispatch(new RenderPreview($id), 'high-memory')->afterCommit();
 ```
 
-无成功画像时走 `smart-default`。有画像后，按关键字、加权内存峰值大于 300 MiB、加权耗时大于 20 秒的顺序判断，分别进入 `critical`、`high-memory`、`long-running`。路由缓存 10 分钟。`io` 和 `high-cpu` 需显式指定。命令包装任务可实现 `Conductor\CommandLabel`，返回无参数的稳定命令名。请勿将令牌、用户数据或请求 ID 放入标签。
+无成功画像时走 `smart-default`。有画像后，按关键字、加权内存峰值大于 300 MiB、加权耗时大于 20 秒的顺序判断，分别进入 `critical`、`high-memory`、`long-running`。路由缓存 10 分钟。`io` 和 `high-cpu` 需显式指定。命令包装任务可实现 `Robin6750\LaravelConductor\CommandLabel`，返回无参数的稳定命令名。请勿将令牌、用户数据或请求 ID 放入标签。
 
 ```php
 $key = 'document:'.$id;

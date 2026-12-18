@@ -1,8 +1,8 @@
 <?php
 
-namespace Conductor\Queue;
+namespace Robin6750\LaravelConductor\Queue;
 
-use Conductor\Conductor;
+use Robin6750\LaravelConductor\Conductor;
 use Illuminate\Redis\Connections\Connection;
 
 /** One active UUID per key. Only the current Laravel reservation can advance it. */
@@ -87,7 +87,7 @@ LUA, count($keys), ...[...$keys, ...$args]);
             $keys[] = 'queues:'.$name.':notify';
         }
 
-        $retention = \Conductor\Services\QueueFailures::retention();
+        $retention = \Robin6750\LaravelConductor\Services\QueueFailures::retention();
         $args = [$id, $reserved, (int) $failed, json_encode($targets), $group ?? '', $retention];
         $result = $this->redis->eval(<<<'LUA'
 if redis.call('get', KEYS[1]) ~= ARGV[1] or not redis.call('zscore', KEYS[4], ARGV[2]) then return 0 end

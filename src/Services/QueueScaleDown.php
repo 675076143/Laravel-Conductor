@@ -1,6 +1,6 @@
 <?php
 
-namespace Conductor\Services;
+namespace Robin6750\LaravelConductor\Services;
 
 /** Estimate a single replica reduction across all queues served by the same Pods. */
 final class QueueScaleDown

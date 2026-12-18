@@ -18,5 +18,5 @@ return [
     'head_ttl_seconds' => 300,
     'critical_patterns' => ['Critical', 'Urgent', 'Emergency', 'Alert', 'RealTime'],
     'pools' => [],
-    'queues' => ['redis' => \Conductor\Conductor::SMART_QUEUES],
+    'queues' => ['redis' => \Robin6750\LaravelConductor\Conductor::SMART_QUEUES],
 ];

@@ -1,5 +1,5 @@
 {
-    "name": "lf/laravel-conductor",
+    "name": "robin6750/laravel-conductor",
     "description": "Profile-based Laravel Redis queue routing, ordered jobs and a worker dashboard",
     "type": "library",
     "require": {
@@ -7,7 +7,7 @@
         "ext-redis": "*",
         "laravel/framework": "^8.83.29"
     },
-    "autoload": {"psr-4": {"Conductor\\": "src/"}},
-    "extra": {"laravel": {"providers": ["Conductor\\ConductorServiceProvider"]}},
+    "autoload": {"psr-4": {"Robin6750\\LaravelConductor\\": "src/"}},
+    "extra": {"laravel": {"providers": ["Robin6750\\LaravelConductor\\ConductorServiceProvider"]}},
     "scripts": {"test": "php tests/integration.php"}
 }

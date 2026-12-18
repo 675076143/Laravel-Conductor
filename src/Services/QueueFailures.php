@@ -1,8 +1,8 @@
 <?php
 
-namespace Conductor\Services;
+namespace Robin6750\LaravelConductor\Services;
 
-use Conductor\Queue\ObservedRedisQueue;
+use Robin6750\LaravelConductor\Queue\ObservedRedisQueue;
 use Illuminate\Contracts\Queue\Factory;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Jobs\RedisJob;
