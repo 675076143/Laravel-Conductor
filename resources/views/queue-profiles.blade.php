@@ -25,7 +25,10 @@ td:first-child{background:white;max-width:38vw;white-space:normal;overflow-wrap:
 small{display:block;margin-top:3px}span{color:var(--violet);background:#f1efff;border-radius:7px;padding:3px 8px}
 em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 @media(max-width:850px){main{padding:16px}td:first-child{min-width:135px}}
-</style></head><body><main>
+</style>@if (!config('conductor.embedded'))
+@include('conductor::queue-tables')
+@endif
+</head><body><main>
 <nav><h1>任务画像</h1><div class="actions">
 <a href="{{ route(config('conductor.route_name').'.panel', [], false) }}">队列监控 ↗</a>
 <a href="{{ route(config('conductor.route_name').'.routing', [], false) }}">分发路由 ↗</a>

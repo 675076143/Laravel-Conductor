@@ -10,6 +10,7 @@ use Illuminate\Events\CallQueuedListener;
 use Illuminate\Support\Carbon;
 use Illuminate\Queue\RedisQueue;
 use Robin6750\LaravelConductor\QueueObserver;
+use Robin6750\LaravelConductor\Services\OrderedQueueMonitor;
 
 class ObservedRedisQueue extends RedisQueue implements OrderedQueue
 {
@@ -43,10 +44,39 @@ class ObservedRedisQueue extends RedisQueue implements OrderedQueue
         Conductor::prepareJob($job, $queue);
     }
 
-    use InteractsWithOrderedQueue;
+    use InteractsWithOrderedQueue {
+        ordered as private enqueueOrdered;
+    }
+
+    public function ordered(array $jobs, string $key): void
+    {
+        $this->enqueueOrdered($jobs, $key);
+        if (config('conductor.ordered_labels')) {
+            try {
+                OrderedQueueMonitor::label($this->getConnection(), $key);
+            } catch (\Throwable) {
+                // Labelling is optional and must not cause duplicate dispatch.
+            }
+        }
+    }
+
+    public function pop($queue = null)
+    {
+        $job = parent::pop($queue);
+        if ($job && isset($job->payload()['ordered_key'])) {
+            OrderedQueueMonitor::record($this->getConnection(), json_decode($job->getReservedJob(), true) ?: [], 'running');
+        }
+        return $job;
+    }
+
+    protected function orderedDeleted(string $key, object $job): void
+    {
+        OrderedQueueMonitor::record($this->getConnection(), $job->payload(), 'done');
+    }
 
     protected function orderedPushed(string $key, string $payload): void
     {
+        OrderedQueueMonitor::record($this->getConnection(), json_decode($payload, true) ?: [], 'queued');
         $this->observe($key, $payload);
     }
 
@@ -103,6 +133,9 @@ return true
 LUA, 2, $queue.':delayed', $queue.':reserved', $reserved, $availableAt, $payload);
 
         if ($released) {
+            if (str_contains($reserved, '"ordered_key"')) {
+                OrderedQueueMonitor::record($this->getConnection(), json_decode($reserved, true) ?: [], 'released', $availableAt);
+            }
             $this->observe($queue, $payload, true);
         }
     }

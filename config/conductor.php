@@ -29,6 +29,8 @@ return [
     'head_max_gap_seconds' => 90,
     'head_ttl_seconds' => 300,
     'critical_patterns' => ['Critical', 'Urgent', 'Emergency', 'Alert', 'RealTime'],
+    'manual_pod_max' => 30,
+    'ordered_labels' => false,
     'pools' => [],
     'queues' => ['redis' => \Robin6750\LaravelConductor\Conductor::SMART_QUEUES],
 ];

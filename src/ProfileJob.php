@@ -31,7 +31,7 @@ final class ProfileJob
             try {
                 $message = $job->job ?? null;
                 if (!$message || !$message->isReleased()) {
-                    JobProfile::updateProfile(self::identifier($job), (hrtime(true) - $start) / 1e9,
+                    JobProfile::recordSample(self::identifier($job), (hrtime(true) - $start) / 1e9,
                         memory_get_peak_usage(true), $success && !($message && $message->hasFailed()));
                 }
             } catch (\Throwable $error) {

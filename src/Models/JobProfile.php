@@ -18,6 +18,36 @@ class JobProfile extends Model
         return $this->table ?? config('conductor.profile_table', 'conductor_job_profiles');
     }
 
+    public static function recordSample(string $jobClass, float $duration, int $memoryPeak, bool $success): void
+    {
+        $model = new static();
+        $db = $model->getConnection();
+        if ($db->getDriverName() !== 'mysql') {
+            static::updateProfile($jobClass, $duration, $memoryPeak, $success);
+            return;
+        }
+
+        $table = $db->getQueryGrammar()->wrapTable($model->getTable());
+        $weight = (float) config('conductor.initial_sample_weight', 1.0);
+        $now = $model->freshTimestampString();
+        // MySQL 按从左到右求值，先根据旧执行次数计算均值，再增加计数。
+        $db->statement("INSERT INTO {$table}
+            (job_class, avg_duration, avg_memory_peak, last_duration, last_memory_peak,
+             total_executions, success_count, failure_count, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                avg_duration = IF(total_executions = 0, ?, avg_duration * 0.7 + ? * 0.3),
+                avg_memory_peak = IF(total_executions = 0, ?, avg_memory_peak * 0.7 + ? * 0.3),
+                last_duration = ?, last_memory_peak = ?, total_executions = total_executions + 1,
+                success_count = success_count + ?, failure_count = failure_count + ?,
+                is_active = 1, updated_at = ?", [
+            $jobClass, $duration * $weight, $memoryPeak * $weight, $duration, $memoryPeak,
+            (int) $success, (int) !$success, $now, $now,
+            $duration * $weight, $duration, $memoryPeak * $weight, $memoryPeak,
+            $duration, $memoryPeak, (int) $success, (int) !$success, $now,
+        ]);
+    }
+
     protected $fillable = [
         'job_class',
         'avg_duration',
@@ -79,6 +109,11 @@ class JobProfile extends Model
         int $memoryPeak,
         bool $success = true
     ): self {
+        if ((new static())->getConnection()->getDriverName() === 'mysql') {
+            static::recordSample($jobClass, $duration, $memoryPeak, $success);
+            return static::where('job_class', $jobClass)->firstOrFail();
+        }
+
         // 使用数据库事务确保数据一致性
         return DB::transaction(function () use ($jobClass, $duration, $memoryPeak, $success) {
             static::query()->insertOrIgnore([

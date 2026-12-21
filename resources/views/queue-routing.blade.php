@@ -54,6 +54,9 @@ td a:hover{text-decoration:underline}tr:hover td{background:#fafaff}td:first-chi
 details{margin:16px 0;color:var(--muted);font-size:13px}summary{cursor:pointer}details p{margin-top:8px}
 @media(max-width:860px){main{padding:16px}.panel:not(.table){padding:16px}.stage{grid-template-columns:1fr;gap:22px;padding:18px 14px}.hub{justify-self:center;width:165px;padding:10px}.wires{display:none}.hub:before,.hub:after{content:"";position:absolute;height:28px;left:50%;border-left:2px dotted #ada5e5;top:-32px}.hub:after{top:auto;bottom:-32px}.numbers{width:100%;justify-content:space-between;text-align:left}.crumb{flex-wrap:wrap}.legend{flex-wrap:wrap}.target{padding:12px}}
 </style>
+@if (!config('conductor.embedded'))
+@include('conductor::queue-tables')
+@endif
 </head>
 <body><main>
 @php

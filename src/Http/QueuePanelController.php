@@ -6,6 +6,8 @@ use Robin6750\LaravelConductor\Models\JobProfile;
 use Robin6750\LaravelConductor\Services\QueueFailures;
 use Robin6750\LaravelConductor\Services\QueueRoutingMap;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
+use Robin6750\LaravelConductor\Services\OrderedQueueMonitor;
+use Robin6750\LaravelConductor\Services\QueuePodRecommendations;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -45,7 +47,64 @@ final class QueuePanelController
         }
 
         $memoryScope = $request->query('memory', 'all');
-        return response()->view('conductor::queue-panel', compact('snapshot', 'memoryScope', 'minutes'))->header('Cache-Control', 'private, no-store');
+        $targets = [];
+        $canScale = false;
+        $capacityPools = [];
+        if (!config('conductor.embedded')) {
+            try {
+                $now = time();
+                $valid = QueuePodRecommendations::validRows($snapshot ?? [], $now);
+                $targets = QueuePodRecommendations::resolve(cache()->store('redis'), $valid ? $snapshot : [], $now);
+                $capacityPools = $valid ? ($snapshot['fleet']['pools'] ?? []) : [];
+                $canScale = $request->user()?->can('scaleConductor') ?? false;
+            } catch (\Throwable) {
+                // Keep the read-only dashboard available during cache outages.
+            }
+        }
+        return response()->view('conductor::queue-panel', compact('snapshot', 'memoryScope', 'minutes', 'targets', 'canScale', 'capacityPools'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function ordered(Request $request): Response
+    {
+        $page = max(1, min(10000, (int) $request->query('page', 1)));
+        try {
+            $redis = app('redis')->connection(config('queue.connections.redis.connection'));
+            $result = OrderedQueueMonitor::page($redis, $page);
+        } catch (\Throwable) {
+            $result = null;
+        }
+        return response()->view('conductor::queue-ordered', compact('page', 'result'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function capacity(Request $request, string $pool): RedirectResponse
+    {
+        abort_unless(in_array($pool, QueuePodRecommendations::pools(), true), 404);
+        $data = $request->validate([
+            'action' => ['required', 'in:set,clear'],
+            'pods' => ['exclude_unless:action,set', 'required', 'integer', 'min:1', 'max:'.config('conductor.manual_pod_max')],
+            'minutes' => ['exclude_unless:action,set', 'required', 'integer', 'in:'.implode(',', QueuePodRecommendations::MINUTES)],
+        ]);
+        $operator = (string) $request->user()->getAuthIdentifier();
+        $store = cache()->store('redis');
+        if ($data['action'] === 'set') {
+            $snapshot = $store->get(config('conductor.panel_prefix').':v1') ?? [];
+            $current = $snapshot['fleet']['pools'][$pool]['pods'] ?? null;
+            if (!QueuePodRecommendations::validRows($snapshot, time()) || !is_int($current)
+                || $current < 1 || (int) $data['pods'] < $current) {
+                return back()->with('capacity_status', '当前采样无效或目标低于当前 Pod 数，请刷新后重试。');
+            }
+            QueuePodRecommendations::setFloor($store, $pool, (int) $data['pods'], (int) $data['minutes'], $operator);
+            $message = "{$pool} 已设置临时下限 {$data['pods']} Pod，有效 {$data['minutes']} 分钟。";
+        } else {
+            QueuePodRecommendations::clearFloor($store, $pool);
+            $message = "{$pool} 已恢复自动建议。";
+        }
+        logger()->info('conductor.capacity_changed', [
+            'operator_id' => $operator, 'pool' => $pool,
+        ] + $data);
+
+        return back()->with('capacity_status', $message);
     }
 
     public function profiles(Request $request): Response

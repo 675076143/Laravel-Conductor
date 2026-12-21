@@ -305,11 +305,17 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 | --- | --- |
 | `conductor_queue_length` | 就绪数加已到期未转入数，不含未来的延迟任务、已领取任务和有序等待项 |
 | `conductor_queue_snapshot_timestamp_seconds` | 快照时间，单位为 Unix 秒 |
-| `conductor_queue_recommended_pods` | 每个消费组建议的副本总数。无法估算时省略 |
+| `conductor_queue_recommended_pods` | 每个消费组生效的副本总数，包含临时下限 |
 
 例如，当前有 3 个 Pod，建议值为 5 时，只需新增 2 个。多个 Web 副本可能返回同一份快照。按集群和环境筛选后，用 `max` 去重，避免重复累加。
 
-快照缺失、不完整或超过 90 秒时，端点返回 HTTP 503。请勿将缺失值当作零。Conductor 只提供指标和建议。若要自动扩缩容，需要自行配置指标适配器和 HPA，或使用其他扩缩容控制器。
+快照缺失、不完整或超过 90 秒时，端点停止报告队列长度。最近一次有效副本建议最多保留 10 分钟，抓取指标不会续期。滚动发布中检测到同一 Deployment 的两版 Pod 心跳时，暂停按重叠数量估算，仍允许负载驱动的扩容。没有有效快照、历史建议或临时下限时返回 HTTP 503。
+
+#### 临时增加消费能力
+
+为值班人员定义 Laravel Gate `scaleConductor`，并保留默认的 Web 会话、CSRF 和 `viewConductor` 权限校验。打开面板的扩缩容建议，选择消费组和目标副本数。可选时长为 10、15、30 或 60 分钟，默认上限为 30 个 Pod，可通过 `conductor.manual_pod_max` 调整。
+
+例如，自动建议为 4 时设置 15 分钟的 8 Pod 下限，指标变为 8。如果自动建议升到 10，指标随之升到 10。到期或提前取消后恢复自动建议。Conductor 只提供指标和建议。若要自动扩缩容，需要自行配置指标适配器和 HPA，或使用其他扩缩容控制器。
 
 <a id="dashboard"></a>
 
@@ -341,6 +347,7 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 | /conductor/routing | 自动和显式分发路径 |
 | /conductor/profiles | 任务画像、推算队列和命中缓存 |
 | /conductor/failed | Redis 失败记录、异常类型和手工重试 |
+| /conductor/ordered | 按业务键查看队头状态、等待数和阻塞时间。默认显示摘要，确认业务键不含敏感信息后可启用 `ordered_labels`，标签保存 7 天 |
 | /conductor/metrics | Prometheus 文本指标 |
 
 历史图表只统计已结束的分钟，可选 5、15、30、60 分钟。执行时间从开始消费计时，端到端耗时从首次入队计时，包含等待、延迟及自动重试。分位数由直方图估算。
@@ -388,6 +395,12 @@ return [
 自定义 Redis 驱动需要实现 `OrderedQueue`，引入 `InteractsWithOrderedQueue` 并在有序重试时调用 `retryOrdered`。这些接口沿用原始任务 UUID、分组和领取凭据。只改前缀无法转换其他格式的队列。
 
 滚动升级前，在隔离 Redis 验证旧版本投递、新版本确认以及反向流程。保持连接、Redis 前缀、队列名、业务键摘要和序列化类一致。若未验证协议兼容，请先排空旧任务。
+
+## 从 1.1 升级
+
+运行 `composer update robin6750/laravel-conductor` 并重启常驻消费者。无需迁移已有表或更改 Redis 前缀。MySQL 画像采样改用唯一键原子更新，请保留 `job_class` 唯一索引。其他数据库沿用原有事务。
+
+嵌入模式继续由宿主注册路由和权限。宿主可用 `conductor.capacity_pools` 显式指定允许设置下限的消费组，默认使用已配置的消费组和 `smart-worker`。
 
 ## 🧭 从依赖 Horizon 的版本升级
 

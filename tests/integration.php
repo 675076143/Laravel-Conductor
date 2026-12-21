@@ -4,6 +4,8 @@ use Robin6750\LaravelConductor\Conductor;
 use Robin6750\LaravelConductor\ConductorServiceProvider;
 use Robin6750\LaravelConductor\Http\MetricsController;
 use Robin6750\LaravelConductor\Models\JobProfile;
+use Robin6750\LaravelConductor\Services\QueuePodRecommendations as Pods;
+use Robin6750\LaravelConductor\Services\OrderedQueueMonitor;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Http\Request;
@@ -98,6 +100,8 @@ foreach (['a','b','c'] as $name) {
     take($q, $name)->delete();
 }
 $x = take($q, 'order1');
+$active = OrderedQueueMonitor::page($redis, 1)['rows'][0];
+checkOrder($active['state'] === 'running' && $active['count'] === 2 && $active['key'] !== 'group', 'ordered monitoring');
 if ($settings) {
     $base = 'smart_ordered:'.hash('sha256', 'group');
     checkOrder($redis->get($base.':head') === $x->payload()['uuid'], 'legacy head');
@@ -287,7 +291,7 @@ checkOrder(is_array($snapshot['metrics']) && is_array($snapshot['fleet']), 'snap
 checkOrder($snapshot['fleet']['workers'] === 1, 'worker heartbeat');
 $snapshot['metrics'] = $report;
 cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
-foreach (['', '/routing', '/profiles', '/failed'] as $path) {
+foreach (['', '/routing', '/profiles', '/ordered', '/failed'] as $path) {
     $request = Request::create('/'.config('conductor.path').$path);
     $app->instance('request', $request);
     $response = $app['router']->dispatch($request);
@@ -297,8 +301,35 @@ foreach (['', '/routing', '/profiles', '/failed'] as $path) {
     }
     checkOrder($response->status() === 200 && str_contains($response->getContent(), '</html>'), 'dashboard '.$path);
 }
+$store = cache()->store('redis');
+$controls = view('conductor::queue-capacity', ['targets' => [], 'pools' => ['smart-worker' => ['pods' => 2]]])->render();
+checkOrder(str_contains($controls, '/capacity/smart-worker'), 'capacity form route');
+$capacity = $app['router']->getRoutes()->getByName(config('conductor.route_name').'.capacity');
+checkOrder(in_array('can:scaleConductor', $capacity->middleware(), true) && $capacity->methods() === ['POST'], 'protected capacity route');
+$pool = 'smart-worker';
+$snapshot['fleet']['pools'][$pool]['target'] = 4;
+$snapshot['fleet']['pools'][$pool]['extra'] = 0;
+Pods::remember($store, $snapshot);
+$snapshot['fleet']['instances'] = [
+    ['role' => $pool, 'pod' => 'worker-abcd12345-abcde'],
+    ['role' => $pool, 'pod' => 'worker-12345abcd-abcde'],
+];
+$snapshot['fleet'] = Pods::guardRollout($snapshot['fleet']);
+checkOrder($snapshot['fleet']['pools'][$pool]['target'] === null, 'suppress rollout overlap');
+Pods::remember($store, $snapshot);
+checkOrder(Pods::resolve($store, $snapshot, time())[$pool]['target'] === 4, 'hold previous target');
+Pods::setFloor($store, $pool, 2, 10, 'qa');
+checkOrder(Pods::resolve($store, $snapshot, time())[$pool]['target'] === 4, 'never cap automatic growth');
+Pods::setFloor($store, $pool, 7, 15, 'qa');
+checkOrder(Pods::resolve($store, [], time() + 901) === [], 'expire both targets');
 $snapshot['time'] -= 100;
 cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
+$body = $metrics()->getContent();
+checkOrder(str_contains($body, 'conductor_queue_recommended_pods{') && str_contains($body, '} 7')
+    && !str_contains($body, 'conductor_queue_length{'), 'floor without stale queue lengths');
+Pods::clearFloor($store, $pool);
+checkOrder(str_contains($metrics()->getContent(), '} 4'), 'clear restores fallback');
+$store->forget(config('conductor.panel_prefix').':v1:last-target:'.$pool);
 checkOrder($metrics()->status() === 503, 'stale metrics');
 $cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
 JobProfile::query()->update(['avg_memory_peak' => 400 * 1024 * 1024]);

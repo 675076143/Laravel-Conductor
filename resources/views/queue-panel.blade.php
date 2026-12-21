@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+@if (empty($canScale))
 <meta http-equiv="refresh" content="60">
+@endif
 <title>Conductor · 队列监控</title>
 <style>
 *{box-sizing:border-box}
@@ -51,10 +53,16 @@ details{margin:14px 0}details section{margin-top:10px}.up{color:#037f6d;font-wei
 .pressure strong{font-size:18px;color:var(--signal)}
 .pressure svg{min-width:0;margin-left:auto;width:180px;height:40px}
 summary{cursor:pointer;color:var(--violet);margin:12px 0}
-</style></head><body><main>
+</style>@if (!config('conductor.embedded'))
+@include('conductor::queue-tables')
+@endif
+</head><body><main>
 @php $minutes = $minutes ?? 15; @endphp
 <nav><h1>队列监控</h1><div class="actions">
 <a href="{{ !empty($demo) ? '/conductor/routing' : route(config('conductor.route_name').'.routing', ['minutes'=>$minutes], false) }}">分发路由 ↗</a>
+@if (empty($demo) && !config('conductor.embedded'))
+<a href="{{ route(config('conductor.route_name').'.ordered', [], false) }}">串行队列 ↗</a>
+@endif
 <a href="{{ !empty($demo) ? '/conductor/profiles' : route(config('conductor.route_name').'.profiles', [], false) }}">任务画像 ↗</a>
 <a href="{{ !empty($demo) ? '/conductor/failed?demo=1' : route(config('conductor.route_name').'.failed', [], false) }}">失败任务 ↗</a>
 </div></nav>
@@ -203,10 +211,17 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div>
 <small aria-live="polite">悬停或点选折线查看该分钟的数量</small>
 </div>
-<aside class="advice"><h2>扩缩容建议 <small>15 分钟负载 · 近 60 分钟有效峰值</small></h2>
+<aside class="advice">
+@if (!empty($canScale))
+@include('conductor::queue-capacity', ['pools' => $capacityPools ?? []])
+@endif
+<h2>扩缩容建议 <small>15 分钟负载 · 近 60 分钟有效峰值</small></h2>
 @foreach (($fleet['pools'] ?? []) as $role => $pool)
 @php
     $target = $stale ? null : ($pool['target'] ?? (($pool['extra'] ?? 0) > 0 ? $pool['pods'] + $pool['extra'] : null));
+    if (!config('conductor.embedded') && empty($demo)) {
+        $target = $targets[$role]['target'] ?? null;
+    }
     $change = $target === null ? null : $target - $pool['pods'];
     $action = match (true) {
         $change === null => '暂不估算',
@@ -221,6 +236,11 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <span class="badge {{ $change < 0 ? 'down' : ($change > 0 ? 'up' : '') }}">{{ $action }}</span>
 </div>
 <div>当前 {{ $pool['pods'] }} → 建议 {{ $target ?? '—' }} Pod</div>
+@if (isset($targets[$role]['floor']))
+<small>临时下限 {{ $targets[$role]['floor']['target'] }} Pod · {{ date('H:i:s', $targets[$role]['floor']['expires']) }} 到期</small>
+@elseif (isset($targets[$role]) && ($stale || !isset($pool['target'])))
+<small>沿用 {{ date('H:i:s', $targets[$role]['time']) }} 的建议</small>
+@endif
 <small>{{ $stale ? '采样已过期' : ($pool['reason'] ?? '等待完整采样') }}</small>
 @if (!$stale && !empty($pool['hold']))
 @foreach ($pool['hold'] as $scope => $issue)
@@ -365,7 +385,8 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <td>{{ $stale || $item['processes'] === null ? '—' : '+'.$item['processes'] }}</td><td class="up">{{ $stale || $item['extra'] === null ? '—' : $item['extra'] }}</td>
 @php
     $group = $fleet['pools'][$item['role']] ?? null;
-    $goal = $stale ? null : ($group['target'] ?? null);
+    $goal = !config('conductor.embedded') && empty($demo)
+        ? ($targets[$item['role']]['target'] ?? null) : ($stale ? null : ($group['target'] ?? null));
 @endphp
 <td>{{ $goal === null ? '—' : $group['pods'].' → '.$goal }}</td></tr>
 @endforeach

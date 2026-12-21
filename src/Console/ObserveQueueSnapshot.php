@@ -2,6 +2,7 @@
 
 namespace Robin6750\LaravelConductor\Console;
 
+use Robin6750\LaravelConductor\Services\QueuePodRecommendations;
 use Robin6750\LaravelConductor\Services\QueueSnapshotCollector;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 use Illuminate\Console\Command;
@@ -50,12 +51,14 @@ class ObserveQueueSnapshot extends Command
             } catch (\Throwable) {
                 $previous = [];
             }
-            $store->put(config('conductor.panel_prefix').':v1', [
+            $snapshot = [
                 'backlog' => \Robin6750\LaravelConductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous),
                 'collector' => config('conductor.pod_name'),
-                'time' => $sampleAt, 'metrics' => $metrics, 'fleet' => $fleet,
+                'time' => $sampleAt, 'metrics' => $metrics, 'fleet' => $fleet ? QueuePodRecommendations::guardRollout($fleet) : null,
                 'rows' => array_map(static fn (array $row) => array_intersect_key($row, $columns), $result['snapshots']),
-            ], 180);
+            ];
+            $store->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
+            QueuePodRecommendations::remember($store, $snapshot);
         } catch (\Throwable) {
             if (!$this->option('json')) {
                 $this->warn('Queue panel cache unavailable');

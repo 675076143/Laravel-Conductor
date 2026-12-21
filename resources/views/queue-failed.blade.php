@@ -25,7 +25,10 @@ dialog input[type=checkbox]{width:16px;height:16px;accent-color:#6942da;margin:0
 .actions button:enabled:hover{filter:brightness(.94)}
 @media(max-width:480px){dialog form{padding:18px}.actions button{flex:1;padding:9px 6px}}
 p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}td:last-child,th:last-child{text-align:right}
-</style></head><body><main>
+</style>@if (!config('conductor.embedded'))
+@include('conductor::queue-tables')
+@endif
+</head><body><main>
 <a href="{{ route(config('conductor.route_name').'.panel') }}">← 队列监控</a>
 @if (!empty($demo))<p class="notice">本地模拟数据 · 重试不会投递业务任务</p>
 @elseif (session('queue_retry_status'))<p class="notice" role="status">{{ session('queue_retry_status') }}</p>@endif
