@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-@if (empty($canScale))
+@if (empty($canScale) && config('conductor.embedded'))
 <meta http-equiv="refresh" content="60">
 @endif
 <title>Conductor · 队列监控</title>
@@ -297,7 +297,12 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </tbody></table></section>
 <p>按全局 P99 所在耗时桶及以上的成功次数排序，同桶无法精确区分先后。各列为该组独立分位数，不可相加。等待按开始时间统计，就绪后从最后一次就绪算到成功，排除主动延迟、此前尝试和退避。</p>
 @endif
+@if (!empty($memoryDetail))
+@include('conductor::queue-container-memory', $memoryDetail + ['instance' => $memoryScope])
+<div class="mem-head">
+@else
 <div id="memory" class="mem-head">
+@endif
 <h2>任务内存开销 Top 5 <small>最近 {{ $minutes }} 个完整分钟 · 单次峰值增量</small></h2>
 <form action="#memory" method="get"><input type="hidden" name="minutes" value="{{ $minutes }}">
 <label>Pod / 容器　<select name="memory" onchange="this.form.submit()">
@@ -377,6 +382,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @endforeach
 </tbody></table></section>
 <p>心跳统计包含空闲进程，长任务可能漏计，退出进程短时间内可能仍显示。容器按 Pod 和容器名去重。CPU 为两次采样间平均核数，内存含缓存。未采集或未设限显示 —。</p>
+@if (config('conductor.embedded'))
 <h2>按队列估算容量</h2>
 <section><table><thead><tr><th>队列</th><th>消费组</th><th>消费者</th><th>容器</th><th>待处理</th><th>现有 Pod 内增加进程</th><th>队列扩容缺口</th><th>消费组 Pod 建议</th></tr></thead>
 <tbody>
@@ -391,7 +397,10 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <td>{{ $goal === null ? '—' : $group['pods'].' → '.$goal }}</td></tr>
 @endforeach
 </tbody></table></section>
-<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。要求相同 Pod 连续采样 60 分钟，每次消费组至少 30 个成功耗时样本。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
+@else
+@include('conductor::queue-throughput')
+@endif
+<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。要求相同 Pod 连续采样 60 分钟，每次消费组至少 30 个成功耗时样本。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。配置为主动等待的任务只扣除主动回队，异常重试仍保留。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
 @endif
 @if ($total)
 <h2>队列事件与耗时 · {{ $minutes }} 分钟累计</h2>
@@ -458,4 +467,8 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </tbody></table></section>
 <p>延迟集合含定时任务和延迟重试。到期后需由消费者转回待消费。取出未确认包括正在执行和失联后尚未回收的任务。超过 retry_after 可被重新投递，不代表最终失败。队头未变表示连续观察到同一任务的时长，无法反映完整等待时间。</p>
 @endif
-</main></body></html>
+</main>
+@if (!config('conductor.embedded'))
+@include('conductor::queue-sidebar')
+@endif
+</body></html>

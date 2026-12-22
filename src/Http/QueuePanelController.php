@@ -7,6 +7,7 @@ use Robin6750\LaravelConductor\Services\QueueFailures;
 use Robin6750\LaravelConductor\Services\QueueRoutingMap;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 use Robin6750\LaravelConductor\Services\OrderedQueueMonitor;
+use Robin6750\LaravelConductor\Services\QueueCapacity;
 use Robin6750\LaravelConductor\Services\QueuePodRecommendations;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -54,14 +55,19 @@ final class QueuePanelController
             try {
                 $now = time();
                 $valid = QueuePodRecommendations::validRows($snapshot ?? [], $now);
-                $targets = QueuePodRecommendations::resolve(cache()->store('redis'), $valid ? $snapshot : [], $now);
+                $targets = QueueCapacity::resolve(cache()->store('redis'), $valid ? $snapshot : [], $now);
                 $capacityPools = $valid ? ($snapshot['fleet']['pools'] ?? []) : [];
                 $canScale = $request->user()?->can('scaleConductor') ?? false;
             } catch (\Throwable) {
                 // Keep the read-only dashboard available during cache outages.
             }
         }
-        return response()->view('conductor::queue-panel', compact('snapshot', 'memoryScope', 'minutes', 'targets', 'canScale', 'capacityPools'))->header('Cache-Control', 'private, no-store');
+        $memoryDetail = null;
+        if (!config('conductor.embedded') && config('conductor.memory_details') && is_string($memoryScope)
+            && $memoryScope !== 'all' && isset($snapshot['fleet']['instances'][$memoryScope])) {
+            $memoryDetail = \Robin6750\LaravelConductor\Services\QueueContainerMemory::report($memoryScope, $minutes);
+        }
+        return response()->view('conductor::queue-panel', compact('memoryDetail', 'snapshot', 'memoryScope', 'minutes', 'targets', 'canScale', 'capacityPools'))->header('Cache-Control', 'private, no-store');
     }
 
     public function ordered(Request $request): Response
@@ -132,6 +138,9 @@ final class QueuePanelController
     {
         $page = max(1, min(10000, (int) $request->query('page', 1)));
         try {
+            if ($request->boolean('legacy') && config('conductor.legacy_failure_prefix')) {
+                $failures = app(\Robin6750\LaravelConductor\Services\LegacyQueueFailures::class);
+            }
             $result = $failures->recent($page);
         } catch (\Throwable) {
             $result = null;
@@ -141,9 +150,13 @@ final class QueuePanelController
 
     public function retry(Request $request, string $id, QueueFailures $failures): RedirectResponse
     {
+        abort_if($request->boolean('legacy') && !config('conductor.legacy_failure_prefix'), 404);
         $request->validate(['confirm' => 'required|accepted']);
         $audit = ['operator_id' => $request->user()?->getAuthIdentifier(), 'failed_id' => $id];
         try {
+            if ($request->boolean('legacy')) {
+                $failures = app(\Robin6750\LaravelConductor\Services\LegacyQueueFailures::class);
+            }
             $retryId = $failures->retry($id);
             $message = $retryId ? "已重新入队，新的 Job ID 为 $retryId。请关注执行结果。"
                 : '未重复投递。记录可能已过期、不可重试或已提交重试。';
@@ -152,7 +165,7 @@ final class QueuePanelController
             logger()->warning('conductor.retry_unknown', $audit);
             $message = '无法确认重试结果，请核对 Conductor 重试记录，避免重复执行。';
         }
-        return redirect()->route(config('conductor.route_name').'.failed', ['page' => max(1, (int) $request->input('page', 1))])
+        return redirect()->route(config('conductor.route_name').'.failed', ['page' => max(1, (int) $request->input('page', 1)), 'legacy' => (int) $request->boolean('legacy')])
             ->with('queue_retry_status', $message);
     }
 }

@@ -32,9 +32,12 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 <a href="{{ route(config('conductor.route_name').'.panel') }}">← 队列监控</a>
 @if (!empty($demo))<p class="notice">本地模拟数据 · 重试不会投递业务任务</p>
 @elseif (session('queue_retry_status'))<p class="notice" role="status">{{ session('queue_retry_status') }}</p>@endif
+@if (config('conductor.legacy_failure_prefix'))
+<p><a href="?legacy=0">Conductor</a> · <a href="?legacy=1">迁移前的失败记录</a></p>
+@endif
 <section>
-<header><h1>失败任务 <small>最近失败记录 · 第 {{ $page }} 页</small></h1>
-<input type="search" placeholder="本页搜索 Job、队列、标签或 ID" aria-label="搜索失败任务" oninput="document.querySelectorAll('tr[data-job]').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(this.value.toLowerCase()))"></header>
+<header><h1>失败任务 <small>{{ request()->boolean('legacy') && config('conductor.legacy_failure_prefix') ? '迁移前' : '最近失败记录' }} · 第 {{ $page }} 页</small></h1>
+<input type="search" placeholder="本页搜索 Job、队列或 ID" aria-label="搜索失败任务" oninput="document.querySelectorAll('tr[data-job]').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(this.value.toLowerCase()))"></header>
 <table><thead><tr><th>Job</th><th>执行耗时</th><th>失败时间</th><th>重试</th></tr></thead><tbody>
 @if ($result === null)
 <tr><td colspan="4">无法读取 Conductor 失败记录，请稍后刷新。</td></tr>
@@ -64,6 +67,7 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 <dt>Job ID</dt><dd><code>{{ $job['id'] }}</code></dd>
 </dl>
 <p>任务可能已部分执行。新版有序任务会把失败步骤及同组未执行的步骤追加到同一键的队尾。请核对后续写入，避免覆盖较新的配置。重试前，请确认不会重复发送通知、扣款或写入数据。</p>
+<input type="hidden" name="legacy" value="{{ (int) (request()->boolean('legacy') && config('conductor.legacy_failure_prefix')) }}">
 <input type="hidden" name="page" value="{{ $page }}">
 <label><input required type="checkbox" name="confirm" value="1" onchange="this.form.querySelector('[type=submit]').disabled=!this.checked">我已核实，可以安全重试</label>
 <div class="actions">
@@ -81,6 +85,6 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 @endif
 </tbody></table>
 <footer><span>每页最多 50 条 · 点击 Job 名称展开详情</span>
-@if ($page > 1)<a href="?page={{ $page-1 }}">上一页</a>@endif
-@if (!empty($result['more']))<a href="?page={{ $page+1 }}">下一页</a>@endif
+@if ($page > 1)<a href="?legacy={{ (int) request()->boolean('legacy') }}&amp;page={{ $page-1 }}">上一页</a>@endif
+@if (!empty($result['more']))<a href="?legacy={{ (int) request()->boolean('legacy') }}&amp;page={{ $page+1 }}">下一页</a>@endif
 </footer></section></main></body></html>

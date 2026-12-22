@@ -10,6 +10,9 @@ return [
     'decision_ttl_seconds' => 600,
     'initial_sample_weight' => 1.0,
     'panel_prefix' => 'conductor:panel',
+    // Optional Horizon 5 history. Retired queue names must be mapped explicitly.
+    'legacy_failure_prefix' => null,
+    'legacy_queue_map' => [],
     'failure_prefix' => 'conductor:failures',
     'route_name' => 'conductor',
     'pool_aliases' => [],
@@ -24,6 +27,11 @@ return [
     'pod_uid' => env('POD_UID'),
     'failed_minutes' => 10080,
     'panel_metrics' => true,
+    'memory_details' => env('CONDUCTOR_MEMORY_DETAILS', false),
+    'recycle_mb' => (int) env('CONDUCTOR_RECYCLE_MB', 0),
+    // Only named classes with intentional release() delays. Never suppress exception retries.
+    'deferred_jobs' => [],
+    'redis_observer' => \Robin6750\LaravelConductor\QueueObserver::class,
     'max_cost_seconds' => 10,
     'redis_timeout_seconds' => 2,
     'head_max_gap_seconds' => 90,

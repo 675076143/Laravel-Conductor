@@ -85,6 +85,8 @@ document.addEventListener('DOMContentLoaded', () => {
         button.onclick = () => { box.showModal(); group.querySelector('input[type=number]')?.focus(); };
         card.append(button);
     });
+    @if (config('conductor.embedded'))
     setInterval(() => { if (!box.open) location.reload(); }, 60000);
+    @endif
 });
 </script>

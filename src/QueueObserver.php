@@ -5,6 +5,8 @@ namespace Robin6750\LaravelConductor;
 use Robin6750\LaravelConductor\Services\QueueFleet;
 use Robin6750\LaravelConductor\Services\QueueJobContext as Context;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
+use Robin6750\LaravelConductor\Services\QueueContainerMemory;
+use Robin6750\LaravelConductor\Services\QueueWorkerMemory;
 use Illuminate\Queue\Events\{JobProcessing, JobProcessed, JobFailed, JobExceptionOccurred, Looping};
 use Robin6750\LaravelConductor\Services\QueueFailures;
 
@@ -12,9 +14,15 @@ final class QueueObserver
 {
     public function subscribe($events): void
     {
-        $events->listen(Looping::class, static function ($event) {
+        $memory = new QueueWorkerMemory();
+        $events->listen(JobProcessing::class, [$memory, 'started']);
+        $events->listen(Looping::class, static function ($event) use ($memory) {
             Context::reset();
+            if ($memory->beforeNextJob($event) === false) {
+                return false;
+            }
             QueueFleet::heartbeat($event);
+            QueueContainerMemory::heartbeat();
         });
         foreach ([JobProcessing::class, JobProcessed::class, JobFailed::class, JobExceptionOccurred::class] as $type) {
             $events->listen($type, [$this, 'observe']);

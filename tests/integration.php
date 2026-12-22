@@ -6,6 +6,10 @@ use Robin6750\LaravelConductor\Http\MetricsController;
 use Robin6750\LaravelConductor\Models\JobProfile;
 use Robin6750\LaravelConductor\Services\QueuePodRecommendations as Pods;
 use Robin6750\LaravelConductor\Services\OrderedQueueMonitor;
+use Robin6750\LaravelConductor\Services\QueueCapacity;
+use Robin6750\LaravelConductor\Services\QueueContainerMemory;
+use Robin6750\LaravelConductor\Services\QueueWorkerMemory;
+use Robin6750\LaravelConductor\Services\LegacyQueueFailures;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Http\Request;
@@ -249,7 +253,35 @@ $expiredItem = take($q, 'expired');
 $expiredItem->fail(new RuntimeException('expired'));
 $redis->del(config('conductor.failure_prefix').':'.$expiredItem->getJobId());
 checkOrder(!$failures->retry($expiredItem->getJobId()) && !$q->pop('io'), 'expired failures cannot be retried');
-config(['conductor.panel_metrics' => true]);
+config(['conductor.panel_metrics' => true, 'conductor.legacy_failure_prefix' => $prefix.'legacy:']);
+$old = app(LegacyQueueFailures::class);
+$oldId = (string) Illuminate\Support\Str::uuid();
+$oldBody = json_decode($failed->getRawBody());
+$oldBody->id = $oldBody->uuid = $oldId;
+$redis->hmset('legacy:'.$oldId, [
+    'id' => $oldId, 'queue' => 'retired', 'connection' => 'redis', 'status' => 'failed',
+    'failed_at' => microtime(true), 'name' => ExampleTask::class, 'payload' => json_encode($oldBody),
+    'exception' => 'RuntimeException: private error detail',
+]);
+$redis->zadd('legacy:failed_jobs', -microtime(true), $oldId);
+checkOrder(!$old->retry($oldId), 'never replay to a retired queue');
+config(['conductor.legacy_queue_map' => ['retired' => 'io']]);
+checkOrder($old->recent(1)['rows'][0]['eligible'] && !str_contains(json_encode($old->recent(1)), 'private error'), 'legacy row');
+checkOrder($old->retry($oldId) && !$old->retry($oldId), 'retry legacy failure once');
+$again = take($q, 'ordinary-failure', 'io');
+checkOrder($again->payload()['retry_of'] === $oldId, 'legacy lineage');
+$again->delete();
+
+$counts = ['released' => 3, 'release_reason' => ['explicit_release' => 2, 'exception_retry' => 1]];
+$key = 'redis / io';
+$input = ['groups' => ['queues' => [$key => $counts], 'jobs' => [$key.' / ExampleTask' => $counts]]];
+checkOrder(QueueCapacity::scalingMetrics($input) === $input, 'release guard is opt-in');
+config(['conductor.deferred_jobs' => [ExampleTask::class]]);
+$filtered = QueueCapacity::scalingMetrics($input);
+checkOrder($filtered['groups']['queues'][$key]['released'] === 1
+    && $input['groups']['queues'][$key]['released'] === 3, 'preserve retries and source data');
+checkOrder(QueueCapacity::scalingMetrics(['overflow' => true] + $input) === ['overflow' => true] + $input, 'partial data');
+config(['conductor.memory_details' => true]);
 Conductor::dispatch(new ExampleTask('delayed'), 'io')->delay(45);
 checkOrder(!$q->pop('io'), 'delayed task cannot run early');
 Illuminate\Support\Carbon::setTestNow(now()->addMinute());
@@ -287,6 +319,7 @@ $tester = new Symfony\Component\Console\Tester\CommandTester($command);
 checkOrder($tester->execute([]) === 0, $tester->getDisplay());
 checkOrder(substr_count($metrics()->getContent(), 'conductor_queue_length{') === 6, 'metrics');
 $snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1');
+checkOrder(substr_count($metrics()->getContent(), 'conductor_queue_pending_jobs{') === 6, 'pending jobs');
 checkOrder(is_array($snapshot['metrics']) && is_array($snapshot['fleet']), 'snapshot reports');
 checkOrder($snapshot['fleet']['workers'] === 1, 'worker heartbeat');
 $snapshot['metrics'] = $report;
@@ -295,12 +328,20 @@ foreach (['', '/routing', '/profiles', '/ordered', '/failed'] as $path) {
     $request = Request::create('/'.config('conductor.path').$path);
     $app->instance('request', $request);
     $response = $app['router']->dispatch($request);
+    if ($path === '') {
+        checkOrder(str_contains($response->getContent(), 'q-workspace') && str_contains($response->getContent(), '成功 / 分钟'), 'navigation and throughput');
+    }
     if ($path === '/failed') {
         checkOrder(str_contains($response->getContent(), 'RuntimeException')
             && !str_contains($response->getContent(), 'private error detail'), 'redacted failure page');
     }
     checkOrder($response->status() === 200 && str_contains($response->getContent(), '</html>'), 'dashboard '.$path);
 }
+$instance = array_key_first($snapshot['fleet']['instances']);
+$request = Request::create('/'.config('conductor.path'), 'GET', ['memory' => $instance]);
+$app->instance('request', $request);
+checkOrder(str_contains($app['router']->dispatch($request)->getContent(), '容器内存详情'), 'container view');
+checkOrder(QueueContainerMemory::sample('/missing-cgroup') === null, 'unsupported cgroup');
 $store = cache()->store('redis');
 $controls = view('conductor::queue-capacity', ['targets' => [], 'pools' => ['smart-worker' => ['pods' => 2]]])->render();
 checkOrder(str_contains($controls, '/capacity/smart-worker'), 'capacity form route');
@@ -322,6 +363,15 @@ Pods::setFloor($store, $pool, 2, 10, 'qa');
 checkOrder(Pods::resolve($store, $snapshot, time())[$pool]['target'] === 4, 'never cap automatic growth');
 Pods::setFloor($store, $pool, 7, 15, 'qa');
 checkOrder(Pods::resolve($store, [], time() + 901) === [], 'expire both targets');
+$now = time();
+$live = $snapshot;
+$isolated = cache()->store("array");
+Pods::setFloor($isolated, $pool, 7, 15, "qa");
+$live['last_targets'] = [$pool => ['time' => $now - 1800, 'target' => 9]];
+checkOrder(QueueCapacity::resolve($isolated, $live, $now)[$pool]['target'] === 9, 'valid observations bridge rollout');
+checkOrder(QueueCapacity::history($live, $live['last_targets'], $now)[$pool]['time'] === $now - 1800, 'no renewal');
+$live['last_targets'][$pool]['time'] = $now - 2700;
+checkOrder(QueueCapacity::resolve($isolated, $live, $now)[$pool]['target'] === 7, 'automatic history expires');
 $snapshot['time'] -= 100;
 cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
 $body = $metrics()->getContent();
@@ -339,6 +389,16 @@ $cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
 JobProfile::query()->update(['avg_memory_peak' => 1024, 'avg_duration' => 30]);
 Conductor::dispatch(new ExampleTask('slow'));
 take($q, 'slow', 'long-running')->delete();
+$worker = (object) ['shouldQuit' => false];
+$app->instance('queue.worker', $worker);
+$memory = new QueueWorkerMemory();
+$loop = new Illuminate\Queue\Events\Looping('redis', 'smart-default');
+$start = new Illuminate\Queue\Events\JobProcessing('redis', $item);
+$memory->started($start);
+checkOrder($memory->beforeNextJob($loop) === null && !$worker->shouldQuit, 'recycling disabled by default');
+config(['conductor.recycle_mb' => 1]);
+$memory->started($start);
+checkOrder($memory->beforeNextJob($loop) === false && $worker->shouldQuit, 'recycle before next pop');
 config(['conductor.enabled' => false]);
 try {
     Conductor::dispatch(new ExampleTask('disabled'));

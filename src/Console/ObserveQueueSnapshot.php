@@ -2,6 +2,7 @@
 
 namespace Robin6750\LaravelConductor\Console;
 
+use Robin6750\LaravelConductor\Services\QueueCapacity;
 use Robin6750\LaravelConductor\Services\QueuePodRecommendations;
 use Robin6750\LaravelConductor\Services\QueueSnapshotCollector;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
@@ -36,7 +37,7 @@ class ObserveQueueSnapshot extends Command
         }
         if (config('conductor.panel_metrics')) {
             try {
-                $fleet = app(\Robin6750\LaravelConductor\Services\QueueFleet::class)->snapshot($result['snapshots'], $metrics);
+                $fleet = app(\Robin6750\LaravelConductor\Services\QueueFleet::class)->snapshot($result['snapshots'], QueueCapacity::scalingMetrics($metrics));
             } catch (\Throwable) {
                 // No heartbeat data is distinct from zero consumers.
             }
@@ -47,16 +48,18 @@ class ObserveQueueSnapshot extends Command
                 'reserved_count', 'expired_reserved_count', 'head_blocked_ms', 'head_wait_ms', 'oldest_due_delay_ms', 'data_status']);
             $store = cache()->store('redis');
             try {
-                $previous = $store->get(config('conductor.panel_prefix').':v1')['backlog'] ?? [];
+                $previous = $store->get(config('conductor.panel_prefix').':v1') ?? [];
             } catch (\Throwable) {
                 $previous = [];
             }
             $snapshot = [
-                'backlog' => \Robin6750\LaravelConductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous),
+                'backlog' => \Robin6750\LaravelConductor\Services\QueueBacklog::sample($result['snapshots'], $sampleAt, $previous['backlog'] ?? []),
                 'collector' => config('conductor.pod_name'),
                 'time' => $sampleAt, 'metrics' => $metrics, 'fleet' => $fleet ? QueuePodRecommendations::guardRollout($fleet) : null,
                 'rows' => array_map(static fn (array $row) => array_intersect_key($row, $columns), $result['snapshots']),
             ];
+            $history = $previous['last_targets'] ?? QueueCapacity::history($previous, [], $sampleAt);
+            $snapshot['last_targets'] = QueueCapacity::history($snapshot, $history, $sampleAt);
             $store->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
             QueuePodRecommendations::remember($store, $snapshot);
         } catch (\Throwable) {

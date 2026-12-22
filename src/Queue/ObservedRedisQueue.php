@@ -83,7 +83,7 @@ class ObservedRedisQueue extends RedisQueue implements OrderedQueue
     private function observe(string $key, string $payload, bool $released = false): void
     {
         try {
-            app(QueueObserver::class)->redis($this->getConnectionName(), substr($key, strlen('queues:')), $payload, $released);
+            app(config('conductor.redis_observer', QueueObserver::class))->redis($this->getConnectionName(), substr($key, strlen('queues:')), $payload, $released);
         } catch (\Throwable) {
             // A reporting outage must not make the producer retry a successful write.
         }

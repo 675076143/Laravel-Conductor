@@ -78,6 +78,8 @@ class QueueJobContext
 
         return [
             'schema_version' => 2,
+            'ordered_key_hash' => $payload['ordered_key'] ?? null,
+            'ordered_group' => $payload['ordered_group'] ?? null,
             'queue_scope' => self::scope($connection),
             'connection' => $connection,
             'queue' => $queue,
@@ -144,6 +146,9 @@ class QueueJobContext
             'worker_pod_name' => $pod,
             'worker_pod_uid' => config('conductor.pod_uid'),
         ]);
+        if (!self::$frames && $fields['mode'] === 'async') {
+            QueueContainerMemory::track($fields, true);
+        }
         // Only reset at the outer worker boundary. Nested sync jobs share this peak.
         $reset = !self::$frames && $fields['mode'] === 'async'
             && config('conductor.panel_metrics') && function_exists('memory_reset_peak_usage');
@@ -216,6 +221,9 @@ class QueueJobContext
     public static function finish(?int $key): void
     {
         if ($key !== null) {
+            if (array_key_first(self::$frames) === $key && self::$frames[$key]['fields']['mode'] === 'async') {
+                QueueContainerMemory::track(self::$frames[$key]['fields'], false);
+            }
             unset(self::$frames[$key]);
         }
     }
@@ -223,6 +231,7 @@ class QueueJobContext
     /** Worker 循环的兜底清理；正常结束按对象清理，保留嵌套任务的父上下文。 */
     public static function reset(): void
     {
+        self::finish(array_key_first(self::$frames));
         self::$frames = [];
     }
 }
