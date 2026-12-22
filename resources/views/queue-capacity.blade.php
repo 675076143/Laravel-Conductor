@@ -15,8 +15,8 @@
 .capacity-fields label{display:grid;gap:5px;font-size:12px;color:var(--muted);flex:1}
 .capacity-fields input,.capacity-fields select{font:14px system-ui;height:36px;min-width:88px;width:100%;border:1px solid #dcdde3;padding:0 9px;border-radius:8px;background:white;color:var(--ink)}
 .capacity-fields button{min-height:36px}.capacity-active{margin-top:8px;color:var(--teal);font-size:13px}
-.capacity-box .capacity-fields input{max-width:150px}.capacity-btn.compact{background:#f2f1fc;color:#5444bd;margin-top:8px;display:block;padding:4px 10px}
 .capacity-alert{color:var(--violet);font-size:13px}.capacity-card{margin:8px 0 2px;background:#f3f2ff;color:#5444bd;padding:8px 10px;border-radius:9px}
+.capacity-box .capacity-fields input{max-width:150px}.capacity-alert{color:var(--violet)}
 </style>
 <button class="capacity-btn" type="button" onclick="document.getElementById('capacity-box').showModal()">临时扩容{{ $active ? ' · '.$active.' 组生效中' : '' }}</button>
 @if (session('capacity_status') || isset($errors) && $errors->any())
@@ -59,34 +59,8 @@
 </div>
 @endforeach
 </dialog>
+@if (config('conductor.embedded') && !config('conductor.embedded_panel'))
 <script>
-document.addEventListener('DOMContentLoaded', () => {
-    const box = document.getElementById('capacity-box');
-    document.querySelectorAll('.advice .pool').forEach(card => {
-        const name = card.querySelector('.poolhead span')?.textContent.trim();
-        const group = Array.from(box.querySelectorAll('[data-pool]')).find(el => el.dataset.pool === name);
-        if (!group) return;
-        const active = group.querySelector('.capacity-active span');
-        if (active) {
-            const header = card.querySelector('.poolhead');
-            const badge = header.querySelector('.badge');
-            if (badge) badge.textContent = '自动 · ' + badge.textContent;
-            const label = header.nextElementSibling;
-            label.textContent = label.textContent.replace('建议', '自动建议');
-            const note = document.createElement('div');
-            note.className = 'capacity-card';
-            note.textContent = '生效 ' + group.dataset.target + ' Pod · ' + active.textContent;
-            label.after(note);
-        }
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'capacity-btn compact';
-        button.textContent = active ? '调整下限' : '临时扩容';
-        button.onclick = () => { box.showModal(); group.querySelector('input[type=number]')?.focus(); };
-        card.append(button);
-    });
-    @if ((config('conductor.embedded') && !config('conductor.embedded_panel')))
-    setInterval(() => { if (!box.open) location.reload(); }, 60000);
-    @endif
-});
+setInterval(() => { if (!document.getElementById('capacity-box').open) location.reload(); }, 60000);
 </script>
+@endif

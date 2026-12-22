@@ -361,6 +361,7 @@ $app->instance('request', $request);
 checkOrder(str_contains($app['router']->dispatch($request)->getContent(), '容器内存详情'), 'container view');
 checkOrder(QueueContainerMemory::sample('/missing-cgroup') === null, 'unsupported cgroup');
 $store = cache()->store('redis');
+(static function (array $snapshot) { require __DIR__.'/scaling-panel.php'; })($snapshot);
 $controls = view('conductor::queue-capacity', ['targets' => [], 'pools' => ['smart-worker' => ['pods' => 2]]])->render();
 checkOrder(str_contains($controls, '/capacity/smart-worker'), 'capacity form route');
 $capacity = $app['router']->getRoutes()->getByName(config('conductor.route_name').'.capacity');

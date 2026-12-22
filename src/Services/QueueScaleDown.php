@@ -113,6 +113,11 @@ final class QueueScaleDown
         return $result;
     }
 
+    private function recovery(int $stable, int $required): array
+    {
+        return ['recovery' => compact('stable', 'required')];
+    }
+
     /** Never sum queue savings. An increase takes priority over a reduction. */
     public function recommend(array $pool, array $sample, array &$history, int $minute): array
     {
@@ -145,7 +150,8 @@ final class QueueScaleDown
             $point = $history[($minute - $i) % self::WINDOW] ?? [];
             $present = ($point['minute'] ?? null) === $minute - $i;
             if ($present && $i < $required && $point['block']) {
-                return ['target' => null, 'reason' => $point['block']."（{$i} 分钟前）"];
+                return ['target' => null, 'reason' => $point['block']."（{$i} 分钟前）"]
+                    + $this->recovery($stable, $required);
             }
             if (!$present || $point['block']) {
                 continue;
@@ -167,7 +173,8 @@ final class QueueScaleDown
         }
         $basis = $low ? '低流量 · ' : '';
         if ($stable < $required) {
-            return ['target' => null, 'reason' => $basis."稳定采样 $stable / $required 分钟 · 已观测峰值需 ".$peak['need'].' Pod'];
+            return ['target' => null, 'reason' => $basis.'已观测峰值需 '.$peak['need'].' Pod']
+                + $this->recovery($stable, $required);
         }
         $reason = $basis.($peak['peak'] ?: '无占用')." · 近 60 分钟有效 $valid 次，峰值需 ".$peak['need'].' Pod';
         if ($peak['need'] >= $pods) {

@@ -21,6 +21,9 @@ class QueueSnapshotCollector
     public function inventory(): array
     {
         $inventory = config('conductor.queues', []);
+        foreach (config('conductor.retired_queues', []) as $connection => $queues) {
+            $inventory[$connection] = array_merge($inventory[$connection] ?? [], $queues);
+        }
         foreach (config('conductor.pools', []) as $defaults) {
             foreach ($defaults as $supervisor) {
                 $connection = $supervisor['connection'] ?? config('queue.default');

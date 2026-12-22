@@ -229,8 +229,14 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
     if (!(config('conductor.embedded') && !config('conductor.embedded_panel')) && empty($demo)) {
         $target = $targets[$role]['target'] ?? null;
     }
-    $change = $target === null ? null : $target - $pool['pods'];
+    $rollout = !$stale && !empty($pool['rollout']);
+    $history = isset($targets[$role]) && ($stale || !isset($pool['target']))
+        && (!isset($targets[$role]['floor']) || isset($targets[$role]['automatic']));
+    $change = $target === null || $rollout || $history || $stale ? null : $target - $pool['pods'];
     $action = match (true) {
+        $rollout => '发布中',
+        isset($targets[$role]['floor']) && $change === null => '临时下限生效',
+        $history => '沿用建议',
         $change === null => '暂不估算',
         $change > 0 => '扩容 +'.$change,
         $change < 0 => '缩容 '.$change,
@@ -242,16 +248,30 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <span>{{ $role }}</span>
 <span class="badge {{ $change < 0 ? 'down' : ($change > 0 ? 'up' : '') }}">{{ $action }}</span>
 </div>
+@if ($rollout || $history || $stale)
+<div>{{ $stale ? '上次采样' : '可见' }} {{ $pool['pods'] }} Pod · 生效目标 {{ $target ?? '—' }} Pod</div>
+@else
 <div>当前 {{ $pool['pods'] }} → 建议 {{ $target ?? '—' }} Pod</div>
+@endif
 @if (isset($targets[$role]['floor']))
 <small>临时下限 {{ $targets[$role]['floor']['target'] }} Pod · {{ date('H:i:s', $targets[$role]['floor']['expires']) }} 到期</small>
 <small>自动建议 {{ $targets[$role]['automatic'] ?? '—' }} Pod</small>
 @endif
-@if (isset($targets[$role]) && ($stale || !isset($pool['target'])) && (!isset($targets[$role]['floor']) || isset($targets[$role]['automatic'])))
+@if ($history)
 <small>沿用 {{ date('H:i:s', $targets[$role]['automatic_time'] ?? $targets[$role]['time']) }} 的建议</small>
 @endif
 <small>{{ $stale ? '采样已过期' : ($pool['reason'] ?? '等待完整采样') }}</small>
-@if (!$stale && !empty($pool['hold']))
+@if (!$stale && !$rollout && isset($pool['recovery']))
+@php $progress = $pool['recovery']; @endphp
+<small>缩容稳定采样 {{ $progress['stable'] }} / {{ $progress['required'] }} 分钟 ·
+@if ($progress['stable'] > 0)
+若采样连续，约 {{ $progress['required'] - $progress['stable'] }} 分钟后重新评估缩容
+@else
+等待完整采样
+@endif
+</small>
+@endif
+@if (!$stale && !$rollout && !empty($pool['hold']))
 @foreach ($pool['hold'] as $scope => $issue)
 @php
     $manual = $issue['reasons']['explicit_release'] ?? 0;
@@ -408,7 +428,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @else
 @include('conductor::queue-throughput')
 @endif
-<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。要求相同 Pod 连续采样 60 分钟，每次消费组至少 30 个成功耗时样本。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队保护按配置扣除主动等待和低于阈值的少量异常重试，不影响原始统计。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
+<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。扩容优先使用当前有效缺口。缩容要求相同 Pod 连续稳定 15 分钟，消费组成功耗时样本不足 30 时需稳定 30 分钟。峰值取最近 60 分钟的有效采样。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队保护按配置扣除主动等待和低于阈值的少量异常重试，不影响原始统计。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
 @endif
 @if ($total)
 <h2>队列事件与耗时 · {{ $minutes }} 分钟累计</h2>
@@ -461,18 +481,28 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @endif
 <h2>Redis 队列快照 <small>采样时点的任务数</small></h2>
 <p>顺序等待按目标队列统计，同组前序最终失败会暂存组内剩余步骤，后续独立投递继续。手动重试从失败步骤起排到队尾。旧版失败阻塞需重试队头。两列“其中”是子集，不重复计入总量。</p>
-<section><table><thead><tr><th>队列</th><th>待消费</th><th>顺序等待</th><th>旧版失败阻塞组</th><th>延迟集合</th><th>其中已到期待转入</th><th>取出未确认</th><th>其中已过期可重投</th><th>队头未变 (秒)</th><th>采样</th></tr></thead>
-<tbody>
-@foreach ($snapshot['rows'] as $row)
-<tr class="{{ $row['data_status'] !== 'ok' || ($row['ordered_failed'] ?? 0) > 0 || ($row['expired_reserved_count'] ?? 0) > 0 ? 'warn' : '' }}">
-<td>@if ($row['connection'] !== 'redis')<small>{{ $row['connection'] }} / </small>@endif{{ $row['queue'] }}</td>
-@foreach (['ready_count','ordered_waiting','ordered_failed','delayed_count','due_delayed_count','reserved_count','expired_reserved_count'] as $key)
-<td>{{ $row[$key] ?? '—' }}</td>
-@endforeach
-<td>{{ isset($row['head_blocked_ms']) ? round($row['head_blocked_ms']/1000) : '—' }}</td>
-<td>{{ $row['data_status'] }}</td></tr>
-@endforeach
-</tbody></table></section>
+@php
+    $retired = config('conductor.retired_queues', []);
+    $activeRows = $retiredRows = [];
+    $attention = false;
+    foreach ($snapshot['rows'] as $row) {
+        if (!in_array($row['queue'], $retired[$row['connection']] ?? [], true)) {
+            $activeRows[] = $row;
+            continue;
+        }
+        $retiredRows[] = $row;
+        $attention = $attention || $row['data_status'] !== 'ok'
+            || array_sum(array_intersect_key($row, array_flip(['ready_count', 'ordered_waiting', 'ordered_failed',
+                'delayed_count', 'due_delayed_count', 'reserved_count', 'expired_reserved_count']))) > 0;
+    }
+@endphp
+@include('conductor::queue-inventory', ['rows' => $activeRows])
+@if ($retiredRows)
+<details class="retired-queues" @if ($attention) open @endif>
+<summary @if ($attention) class="warn" @endif>已停用队列（{{ count($retiredRows) }}） · {{ $attention ? '有残留或采样异常' : '无残留' }}</summary>
+@include('conductor::queue-inventory', ['rows' => $retiredRows])
+</details>
+@endif
 <p>延迟集合含定时任务和延迟重试。到期后需由消费者转回待消费。取出未确认包括正在执行和失联后尚未回收的任务。超过 retry_after 可被重新投递，不代表最终失败。队头未变表示连续观察到同一任务的时长，无法反映完整等待时间。</p>
 @endif
 </main>

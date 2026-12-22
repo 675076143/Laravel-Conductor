@@ -38,6 +38,7 @@ class QueuePodRecommendations
             if (count($revisions[$pool][$deployment]) < 2 || !$group || ($group['extra'] ?? 0) > 0) {
                 continue;
             }
+            $fleet['pools'][$pool]['rollout'] = true;
             $fleet['pools'][$pool]['target'] = null;
             $fleet['pools'][$pool]['reason'] = '新旧版本 Pod 心跳重叠，暂停更新副本建议';
         }

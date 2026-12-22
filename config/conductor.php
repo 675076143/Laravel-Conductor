@@ -48,5 +48,6 @@ return [
     'manual_pod_max' => 30,
     'ordered_labels' => false,
     'pools' => [],
+    'retired_queues' => [], // connection => queue names, still sampled for residual work
     'queues' => ['redis' => \Robin6750\LaravelConductor\Conductor::SMART_QUEUES],
 ];
