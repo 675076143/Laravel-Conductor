@@ -55,6 +55,12 @@ class QueueJobContext
             if ($job instanceof \Robin6750\LaravelConductor\CommandLabel) {
                 $fields['command'] = strtok($job->commandLabel(), " \t\r\n");
             }
+            if ($job instanceof \Robin6750\LaravelConductor\ObservationMetadata) {
+                $probe = $job->observationMetadata()['probe_run_id'] ?? null;
+                if (is_string($probe) && preg_match('/^[a-zA-Z0-9_.:-]{1,120}$/D', $probe)) {
+                    $fields['probe_run_id'] = $probe;
+                }
+            }
             return $fields ? ['queue_observation' => $fields] : [];
         } catch (\Throwable) {
             // 观测元数据失败不影响框架创建和投递原始 payload。

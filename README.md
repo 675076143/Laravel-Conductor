@@ -331,7 +331,7 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 先看待处理趋势，再对照入队和完成速率、端到端 P99 以及消费组的扩缩容建议。
 
-![队列总览、吞吐折线图与 Pod 建议](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/overview.png)
+![Conductor 1.4 运行总览（隔离测试数据）](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/panel.png)
 
 ### 分发路由
 
@@ -414,6 +414,17 @@ return [
 
 默认列表为空。只有匹配完整类名的主动回队才从容量计算中扣除，面板仍显示全部回队。异常重试、最终失败、领取超时和实际积压继续生效。明细不全时保留保护。不要将所有重试任务加入列表。
 
+从 1.4 起，可以按队列的启动次数放宽回队保护。以下示例适合使用主动释放等待外部条件的应用。
+
+```php
+'ignore_explicit_releases' => true,
+'retry_tolerance_percent' => 1,
+```
+
+默认值分别为 `false` 和 `0`。开启后，主动释放不再单独阻止缩容。队列窗口内至少启动 30 次，且异常重试占启动次数的比例严格低于配置值时，容量计算才会忽略这些重试。1 次重试、100 次启动仍受保护，101 次启动则通过比例检查。未分类回队、明细缺失、最终失败和积压仍保留保护。事件计数与吞吐统计保持原值。
+
+面板、手动下限和 Prometheus 共用生效建议。手动下限只会提高目标。滚动发布时面板显示沿用建议的采样时间，读取指标不会延长历史值的有效期。
+
 Prometheus 新增 `conductor_queue_recommendation_timestamp_seconds` 以区分新建议和保留值，另有 `conductor_queue_pending_jobs` 统计待消费、延迟及已领取总量。评估可扩容积压仍使用 `conductor_queue_length`。
 
 ### 容器与进程内存
@@ -427,7 +438,11 @@ CONDUCTOR_RECYCLE_MB=512
 
 回收阈值按单个 PHP 进程的已分配内存计算，单位 MiB。消费者在任务结束、下一次领取前回收循环引用及分配器缓存。若仍达到阈值，则退出并由进程管理器重启。仅在已配置自动重启的常驻消费者启用。需要临时提高 PHP 内存上限时可使用 `Robin6750\LaravelConductor\Services\QueueMemoryLimit::run(1024, $callback)`。
 
-嵌入模式保持原布局。宿主可以通过 `redis_observer` 指定自己的观测类，实现 `redis(string $connection, string $queue, string $raw, bool $released): void`，避免重复记录投递和释放事件。
+嵌入模式默认保留宿主布局。设置 `embedded_panel => true` 后可复用完整侧栏、容量和内存详情。宿主继续注册路由、中间件和事件监听，用 `panel_title` 指定名称，并将 `scale_ability`、`retry_ability` 对应到宿主权限。按钮可见性不能替代 POST 路由的授权和限流。
+
+任务可实现 `CommandLabel` 标识命令，或实现 `ObservationMetadata` 提供 `probe_run_id`。迁移前的失败记录由 `legacy_failure_prefix` 启用，`legacy_queue_map` 指向新的消费队列，`legacy_retry_defaults` 按旧队列补齐缺失的 `maxTries` 和 `timeout`。有序任务不可跨队列重试。
+
+宿主可以通过 `redis_observer` 指定自己的观测类，实现 `redis(string $connection, string $queue, string $raw, bool $released): void`，避免重复记录投递和释放事件。
 
 ## 从 1.1 升级
 

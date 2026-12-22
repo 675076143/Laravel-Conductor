@@ -42,11 +42,11 @@ final class ConductorServiceProvider extends ServiceProvider
                     Route::get('routing', QueuePanelController::class)->name('routing');
                     Route::get('ordered', [QueuePanelController::class, 'ordered'])->name('ordered');
                     Route::post('capacity/{pool}', [QueuePanelController::class, 'capacity'])
-                        ->middleware(['can:scaleConductor', 'throttle:10,1'])->name('capacity');
+                        ->middleware(['can:'.config('conductor.scale_ability'), 'throttle:10,1'])->name('capacity');
                     Route::get('profiles', [QueuePanelController::class, 'profiles'])->name('profiles');
                     Route::get('failed', [QueuePanelController::class, 'failed'])->name('failed');
                     Route::post('failed/{id}/retry', [QueuePanelController::class, 'retry'])
-                        ->where('id', '[a-zA-Z0-9_-]{1,100}')->middleware(['can:retryConductor', 'throttle:10,1'])->name('retry');
+                        ->where('id', '[a-zA-Z0-9_-]{1,100}')->middleware(['can:'.config('conductor.retry_ability'), 'throttle:10,1'])->name('retry');
                 });
             });
         }

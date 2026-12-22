@@ -14,7 +14,7 @@
 @php
     $counts = $metrics['groups']['queues'][$name] ?? [];
     $group = $fleet['pools'][$item['role']] ?? null;
-    $goal = $stale ? null : ($targets[$item['role']]['target'] ?? null);
+    $goal = $targets[$item['role']]['target'] ?? null;
 @endphp
 <tr>
 <td>{{ preg_replace('~^redis / ~', '', $name) }}</td><td>{{ $item['role'] ?: '—' }}</td>
@@ -23,7 +23,7 @@
 <td>{{ $rate($counts['in'] ?? 0) }}</td><td><strong>{{ $rate($counts['done'] ?? 0) }}</strong></td>
 <td>{{ $stale || $item['processes'] === null ? '—' : '+'.$item['processes'] }}</td>
 <td class="up">{{ $stale || $item['extra'] === null ? '—' : $item['extra'] }}</td>
-<td>{{ $goal === null ? '—' : $group['pods'].' → '.$goal }}</td>
+<td>{{ $goal === null ? '—' : ($group['pods'] ?? '—').' → '.$goal }}</td>
 </tr>
 @endforeach
 </tbody></table></section>

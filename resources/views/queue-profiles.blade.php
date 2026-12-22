@@ -25,7 +25,7 @@ td:first-child{background:white;max-width:38vw;white-space:normal;overflow-wrap:
 small{display:block;margin-top:3px}span{color:var(--violet);background:#f1efff;border-radius:7px;padding:3px 8px}
 em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 @media(max-width:850px){main{padding:16px}td:first-child{min-width:135px}}
-</style>@if (!config('conductor.embedded'))
+</style>@if (!(config('conductor.embedded') && !config('conductor.embedded_panel')))
 @include('conductor::queue-tables')
 @endif
 </head><body><main>

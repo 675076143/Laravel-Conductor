@@ -30,7 +30,9 @@ body.q-layout{padding-left:0}
     menu.className = 'q-menu';
     menu.setAttribute('role','navigation');
     menu.setAttribute('aria-label','队列导航');
-    menu.innerHTML = '<strong>Conductor</strong>';
+    const title = document.createElement('strong');
+    title.textContent = @json(config('conductor.panel_title', 'Conductor'));
+    menu.append(title);
     const pages = new Map();
     const groups = [
         ['overview', '运行总览', ['summary','redis']],

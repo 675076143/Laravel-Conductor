@@ -51,19 +51,19 @@ final class QueuePanelController
         $targets = [];
         $canScale = false;
         $capacityPools = [];
-        if (!config('conductor.embedded')) {
+        if ((!config('conductor.embedded') || config('conductor.embedded_panel'))) {
             try {
                 $now = time();
                 $valid = QueuePodRecommendations::validRows($snapshot ?? [], $now);
                 $targets = QueueCapacity::resolve(cache()->store('redis'), $valid ? $snapshot : [], $now);
                 $capacityPools = $valid ? ($snapshot['fleet']['pools'] ?? []) : [];
-                $canScale = $request->user()?->can('scaleConductor') ?? false;
+                $canScale = $request->user()?->can(config('conductor.scale_ability', 'scaleConductor')) ?? false;
             } catch (\Throwable) {
                 // Keep the read-only dashboard available during cache outages.
             }
         }
         $memoryDetail = null;
-        if (!config('conductor.embedded') && config('conductor.memory_details') && is_string($memoryScope)
+        if ((!config('conductor.embedded') || config('conductor.embedded_panel')) && config('conductor.memory_details') && is_string($memoryScope)
             && $memoryScope !== 'all' && isset($snapshot['fleet']['instances'][$memoryScope])) {
             $memoryDetail = \Robin6750\LaravelConductor\Services\QueueContainerMemory::report($memoryScope, $minutes);
         }

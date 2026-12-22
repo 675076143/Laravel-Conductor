@@ -25,7 +25,7 @@ dialog input[type=checkbox]{width:16px;height:16px;accent-color:#6942da;margin:0
 .actions button:enabled:hover{filter:brightness(.94)}
 @media(max-width:480px){dialog form{padding:18px}.actions button{flex:1;padding:9px 6px}}
 p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}td:last-child,th:last-child{text-align:right}
-</style>@if (!config('conductor.embedded'))
+</style>@if (!(config('conductor.embedded') && !config('conductor.embedded_panel')))
 @include('conductor::queue-tables')
 @endif
 </head><body><main>
@@ -49,11 +49,12 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 @if ($job['retry'])<p>重试 ID　{{ $job['retry']['id'] ?? '—' }} · {{ $job['retry']['status'] ?? '—' }}</p>@endif
 </details>
 <small>队列 {{ $job['queue'] }}　·　尝试 {{ $job['attempts'] ?? '—' }} 次
+@if (!empty($job['tags'])) · 标签 {{ $job['tags'] }}@endif
 </small></td>
 <td>{{ $job['runtime'] === null ? '—' : $job['runtime'].' s' }}</td>
 <td>{{ date('Y-m-d H:i:s', $job['failed']) }}</td>
 <td>
-@if ($job['eligible'] && request()->user()?->can('retryConductor'))
+@if ($job['eligible'] && request()->user()?->can(config('conductor.retry_ability', 'retryConductor')))
 <button type="button" onclick="this.nextElementSibling.showModal()">↻ 重试</button>
 <dialog aria-labelledby="retry-title-{{ $loop->index }}" onclose="this.querySelector('form').reset();this.querySelector('[type=submit]').disabled=true">
 <form @if (!empty($demo)) method="dialog" @else method="post" action="{{ route(config('conductor.route_name').'.retry', ['id'=>$job['id']]) }}" @endif>

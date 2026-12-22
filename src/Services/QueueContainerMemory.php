@@ -42,8 +42,9 @@ final class QueueContainerMemory
             if (!preg_match('/^[a-zA-Z0-9_]+$/D', $name)) {
                 $name = '(其他)';
             }
-            if (preg_match('/^[a-zA-Z][a-zA-Z0-9_:.-]{0,119}$/D', $fields['command'] ?? '')) {
-                $name .= ' · '.strtok($fields['command'], " \t\r\n");
+            $command = strtok((string) ($fields['command'] ?? ''), " \t\r\n");
+            if ($command && preg_match('/^[a-zA-Z][a-zA-Z0-9_:.-]{0,119}$/D', $command)) {
+                $name .= ' · '.$command;
             }
             $data = json_encode(['birth'=>$birth, 'name'=>mb_substr($name, 0, 180),
                 'queue'=>mb_substr((string) $fields['queue'], 0, 100),

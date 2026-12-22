@@ -11,32 +11,75 @@ final class QueueCapacity
 
     public static function scalingMetrics(?array $metrics): ?array
     {
-        $deferred = array_unique(config('conductor.deferred_jobs', []));
-        if (!$deferred || !$metrics || !empty($metrics['overflow']) || !empty($metrics['combined']) || !empty($metrics['missing'])) {
+        if (!$metrics || !empty($metrics['overflow']) || !empty($metrics['combined']) || !empty($metrics['missing'])) {
             return $metrics;
         }
 
-        // 仅调整容量计算副本。队列汇总与 Job 明细不一致时保留原保护。
-        foreach ($metrics['groups']['queues'] ?? [] as $queue => $stats) {
-            $discounts = [];
-            foreach ($deferred as $class) {
-                $label = $queue.' / '.$class;
-                $job = $metrics['groups']['jobs'][$label] ?? [];
-                $waiting = $job['release_reason']['explicit_release'] ?? 0;
-                if ($waiting > 0 && $waiting <= ($job['released'] ?? 0) - ($job['release_reason']['exception_retry'] ?? 0)) {
-                    $discounts[$label] = $waiting;
-                }
-            }
-            $total = array_sum($discounts);
-            if (!$total || $total > ($stats['release_reason']['explicit_release'] ?? 0)
-                || $total > ($stats['released'] ?? 0) - ($stats['release_reason']['exception_retry'] ?? 0)) {
+        // Never change the report used for event counts or the arrival rate used for demand.
+        $ignoreManual = config('conductor.ignore_explicit_releases', false);
+        $deferred = config('conductor.deferred_jobs', []);
+        $threshold = min(100, (float) config('conductor.retry_tolerance_percent', 0));
+        $jobs = [];
+        foreach ($metrics['groups']['jobs'] ?? [] as $label => $job) {
+            if (empty($job['released'])) {
                 continue;
             }
-            $metrics['groups']['queues'][$queue]['released'] -= $total;
-            $metrics['groups']['queues'][$queue]['release_reason']['explicit_release'] -= $total;
-            foreach ($discounts as $label => $waiting) {
-                $metrics['groups']['jobs'][$label]['released'] -= $waiting;
-                $metrics['groups']['jobs'][$label]['release_reason']['explicit_release'] -= $waiting;
+            $parts = explode(' / ', $label, 3);
+            if (count($parts) === 3) {
+                $jobs[$parts[0].' / '.$parts[1]][$label] = $parts[2];
+            }
+        }
+
+        foreach ($metrics['groups']['queues'] ?? [] as $queue => $stats) {
+            if (empty($stats['released']) || empty($stats['release_reason'])) {
+                continue;
+            }
+            $attempts = $stats['started'] ?? 0;
+            $retries = $stats['release_reason']['exception_retry'] ?? 0;
+            $tolerate = $threshold > 0 && $attempts >= 30 && $retries * 100 < $attempts * $threshold;
+            $adjusted = $stats;
+            $updates = [];
+            $seen = 0;
+            $reasons = [];
+            foreach ($jobs[$queue] ?? [] as $label => $class) {
+                $job = $metrics['groups']['jobs'][$label];
+                $seen += $job['released'];
+                foreach ($job['release_reason'] ?? [] as $reason => $value) {
+                    $reasons[$reason] = ($reasons[$reason] ?? 0) + $value;
+                    if ($value < 0 || $reasons[$reason] > ($stats['release_reason'][$reason] ?? 0)) {
+                        continue 3;
+                    }
+                }
+                $manual = $job['release_reason']['explicit_release'] ?? 0;
+                $retry = $job['release_reason']['exception_retry'] ?? 0;
+                if ($manual < 0 || $retry < 0 || array_sum($job['release_reason'] ?? []) > $job['released']) {
+                    continue 2;
+                }
+                $discounts = [
+                    'explicit_release' => ($ignoreManual || in_array($class, $deferred, true)) ? $manual : 0,
+                    'exception_retry' => $tolerate ? $retry : 0,
+                ];
+                foreach ($discounts as $reason => $count) {
+                    if (!$count) {
+                        continue;
+                    }
+                    if (($adjusted['release_reason'][$reason] ?? 0) < $count) {
+                        continue 3;
+                    }
+                    $job['release_reason'][$reason] -= $count;
+                    $job['released'] -= $count;
+                    $adjusted['release_reason'][$reason] -= $count;
+                    $adjusted['released'] -= $count;
+                    $updates[$label] = $job;
+                }
+            }
+            if (!$updates || $seen !== $stats['released']
+                || array_sum($adjusted['release_reason']) > $adjusted['released']) {
+                continue;
+            }
+            $metrics['groups']['queues'][$queue] = $adjusted;
+            foreach ($updates as $label => $job) {
+                $metrics['groups']['jobs'][$label] = $job;
             }
         }
         return $metrics;
@@ -73,6 +116,7 @@ final class QueueCapacity
                 continue;
             }
             if (isset($current['floor'])) {
+                $current['automatic_time'] = $point['time'];
                 $current['automatic'] = $point['target'];
                 if ($current['target'] >= $point['target']) {
                     $targets[$pool] = $current;

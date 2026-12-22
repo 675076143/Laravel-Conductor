@@ -4,6 +4,14 @@ return [
     'enabled' => env('CONDUCTOR_ENABLED', false),
     // Embedded applications keep their own connector, events, routes and failure repository.
     'embedded' => false,
+    // Reuse the full dashboard while the host owns routes, guards and queue events.
+    'embedded_panel' => false,
+    'scale_ability' => 'scaleConductor',
+    'retry_ability' => 'retryConductor',
+    'panel_title' => 'Conductor',
+    'legacy_retry_defaults' => [],
+    'ignore_explicit_releases' => false,
+    'retry_tolerance_percent' => 0,
     'ordered_prefix' => 'conductor:ordered',
     'profile_table' => 'conductor_job_profiles',
     'decision_prefix' => 'conductor:decision',

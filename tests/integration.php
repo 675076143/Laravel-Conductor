@@ -281,6 +281,15 @@ $filtered = QueueCapacity::scalingMetrics($input);
 checkOrder($filtered['groups']['queues'][$key]['released'] === 1
     && $input['groups']['queues'][$key]['released'] === 3, 'preserve retries and source data');
 checkOrder(QueueCapacity::scalingMetrics(['overflow' => true] + $input) === ['overflow' => true] + $input, 'partial data');
+config(['conductor.deferred_jobs' => [], 'conductor.ignore_explicit_releases' => true,
+    'conductor.retry_tolerance_percent' => 1]);
+foreach ([29 => 1, 100 => 1, 101 => 0] as $starts => $expected) {
+    $input['groups']['queues'][$key]['started'] = $starts;
+    checkOrder(QueueCapacity::scalingMetrics($input)['groups']['queues'][$key]['released'] === $expected, 'retry boundary');
+}
+$input['groups']['queues'][$key]['released']++;
+checkOrder(QueueCapacity::scalingMetrics($input) === $input, 'missing detail');
+config(['conductor.ignore_explicit_releases' => false, 'conductor.retry_tolerance_percent' => 0]);
 config(['conductor.memory_details' => true]);
 Conductor::dispatch(new ExampleTask('delayed'), 'io')->delay(45);
 checkOrder(!$q->pop('io'), 'delayed task cannot run early');
@@ -337,6 +346,15 @@ foreach (['', '/routing', '/profiles', '/ordered', '/failed'] as $path) {
     }
     checkOrder($response->status() === 200 && str_contains($response->getContent(), '</html>'), 'dashboard '.$path);
 }
+config(['conductor.embedded' => true, 'conductor.embedded_panel' => true, 'conductor.panel_title' => 'HostQueue']);
+$request = Request::create('/'.config('conductor.path'));
+$app->instance('request', $request);
+$html = $app['router']->dispatch($request)->getContent();
+checkOrder(substr_count($html, 'title.textContent = "HostQueue"') === 1, 'single embedded menu');
+if (getenv('CONDUCTOR_DOCS_DIR')) {
+    file_put_contents(getenv('CONDUCTOR_DOCS_DIR').'/panel.html', str_replace('HostQueue', 'Conductor', $html));
+}
+config(['conductor.embedded' => false, 'conductor.embedded_panel' => false, 'conductor.panel_title' => 'Conductor']);
 $instance = array_key_first($snapshot['fleet']['instances']);
 $request = Request::create('/'.config('conductor.path'), 'GET', ['memory' => $instance]);
 $app->instance('request', $request);

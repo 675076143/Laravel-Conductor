@@ -9,7 +9,7 @@ use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Str;
 
 /** Read Horizon 5.x records in place until the last rolling-deployment failure expires. */
-final class LegacyQueueFailures
+class LegacyQueueFailures
 {
     private $redis;
 
@@ -33,7 +33,7 @@ final class LegacyQueueFailures
         return config('conductor.failed_minutes', 10080) * 60 - time();
     }
 
-    private function getFailed(int $offset): array
+    public function getFailed(int $offset): array
     {
         $ids = $this->redis->zrangebyscore('failed_jobs', '-inf', $this->cutoff(), ['limit' => [$offset, 50]]);
         $ids = array_values(array_filter($ids, [Str::class, 'isUuid']));
@@ -54,12 +54,12 @@ final class LegacyQueueFailures
         return $jobs;
     }
 
-    private function totalFailed(): int
+    public function totalFailed(): int
     {
         return $this->redis->zcount('failed_jobs', '-inf', $this->cutoff());
     }
 
-    private function findFailed(string $id): ?object
+    public function findFailed(string $id): ?object
     {
         if (!Str::isUuid($id)) {
             return null;
@@ -104,7 +104,7 @@ LUA, 1, $id, self::history($next, '待核实'), self::history($next, '已入队'
 
     private function destination(object $job, array $payload): ?string
     {
-        if (($job->connection ?? '') !== 'redis' || ($payload['uuid'] ?? null) !== $job->id
+        if (($job->status ?? null) !== 'failed' || ($job->connection ?? '') !== 'redis' || ($payload['uuid'] ?? null) !== $job->id
             || (!empty($payload['retryUntil']) && $payload['retryUntil'] <= time())
             || !in_array($job->retried_by ?? '', ['', '[]'], true)) {
             return null;
@@ -125,8 +125,13 @@ LUA, 1, $id, self::history($next, '待核实'), self::history($next, '已入队'
             $history = json_decode($job->retried_by ?? '[]', true) ?: [];
             $name = $payload['data']['commandName'] ?? $job->name ?? 'Job';
             preg_match('/^([a-zA-Z0-9_\\\\]+)/', $job->exception ?? '', $error);
+            $command = $payload['queue_observation']['command'] ?? null;
+            $short = is_string($command) && preg_match('/^[a-zA-Z][a-zA-Z0-9_:.-]{0,119}$/D', $command)
+                ? $command : class_basename($name);
+            $tags = array_filter((array) ($payload['tags'] ?? []), static fn ($tag) =>
+                is_string($tag) && preg_match('/^[a-zA-Z0-9_:.\\\\-]{1,120}$/D', $tag));
             $rows[] = [
-                'id' => $job->id, 'short' => class_basename($name), 'name' => $name,
+                'id' => $job->id, 'short' => $short, 'name' => $name, 'tags' => implode(', ', $tags),
                 'connection' => $job->connection, 'queue' => $job->queue,
                 'failed' => (int) $job->failed_at, 'attempts' => $payload['attempts'] ?? null,
                 'runtime' => is_numeric($job->reserved_at ?? null) && $job->failed_at >= $job->reserved_at
@@ -144,17 +149,28 @@ LUA, 1, $id, self::history($next, '待核实'), self::history($next, '已入队'
         if (!$job || !($queue = $this->destination($job, json_decode($job->payload, true) ?: []))) {
             return null;
         }
-        $payload = json_decode($job->payload, false, 512, JSON_THROW_ON_ERROR);
         $next = (string) Str::uuid();
-        $payload->retry_of = $id;
-        $payload->uuid = $payload->id = $next;
-        $payload->attempts = 0;
-        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+        $defaults = config('conductor.legacy_retry_defaults', [])[$job->queue] ?? [];
+        $raw = self::retryPayload($job->payload, $next, $defaults);
         if (!$this->claim($id, $next)) {
             return null;
         }
         $this->queues->connection('redis')->pushRaw($raw, $queue);
         $this->confirm($id, $next);
         return $next;
+    }
+
+    public static function retryPayload(string $raw, string $next, array $defaults = []): string
+    {
+        $payload = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+        foreach (['maxTries', 'timeout'] as $field) {
+            if (isset($defaults[$field])) {
+                $payload->$field ??= $defaults[$field];
+            }
+        }
+        $payload->retry_of = $payload->uuid;
+        $payload->uuid = $payload->id = $next;
+        $payload->attempts = 0;
+        return json_encode($payload, JSON_THROW_ON_ERROR);
     }
 }

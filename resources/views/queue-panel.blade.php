@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-@if (empty($canScale) && config('conductor.embedded'))
+@if (empty($canScale) && (config('conductor.embedded') && !config('conductor.embedded_panel')))
 <meta http-equiv="refresh" content="60">
 @endif
 <title>Conductor · 队列监控</title>
@@ -53,14 +53,14 @@ details{margin:14px 0}details section{margin-top:10px}.up{color:#037f6d;font-wei
 .pressure strong{font-size:18px;color:var(--signal)}
 .pressure svg{min-width:0;margin-left:auto;width:180px;height:40px}
 summary{cursor:pointer;color:var(--violet);margin:12px 0}
-</style>@if (!config('conductor.embedded'))
+</style>@if (!(config('conductor.embedded') && !config('conductor.embedded_panel')))
 @include('conductor::queue-tables')
 @endif
 </head><body><main>
 @php $minutes = $minutes ?? 15; @endphp
 <nav><h1>队列监控</h1><div class="actions">
 <a href="{{ !empty($demo) ? '/conductor/routing' : route(config('conductor.route_name').'.routing', ['minutes'=>$minutes], false) }}">分发路由 ↗</a>
-@if (empty($demo) && !config('conductor.embedded'))
+@if (empty($demo) && !(config('conductor.embedded') && !config('conductor.embedded_panel')))
 <a href="{{ route(config('conductor.route_name').'.ordered', [], false) }}">串行队列 ↗</a>
 @endif
 <a href="{{ !empty($demo) ? '/conductor/profiles' : route(config('conductor.route_name').'.profiles', [], false) }}">任务画像 ↗</a>
@@ -68,6 +68,9 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div></nav>
 @if (!$snapshot)
 <strong>暂无可用快照，请检查采集任务和共享缓存。</strong>
+@if (!empty($canScale))
+@include('conductor::queue-capacity', ['pools' => []])
+@endif
 @else
 <div class="toolbar"><small class="live">采样于 {{ date('Y-m-d H:i:s T', $snapshot['time']) }} · 每分钟刷新
 @if (time() - $snapshot['time'] > 90)<strong>采样已过期</strong>@endif</small>
@@ -153,7 +156,8 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div>
 @if (!$total)
 <p class="warn">{{ $metrics ? '所选范围未收到消费事件，请检查流量和采集开关。' : '消费指标不可用，请检查采集开关及 Redis。' }}</p>
-@else
+@endif
+@if ($total)
 @php
     $peak = max(array_column($metrics['trend'], 'done'));
     $scale = max(4, 4 * ceil(max($peak, max(array_column($metrics['trend'], 'in'))) / 4));
@@ -187,7 +191,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <div class="plot">
 <header><h2>吞吐趋势 <small>Job / 分钟</small></h2><span class="legend"><i></i>入队<i class="done"></i>成功完成</span></header>
 <div style="overflow:auto">
-<svg viewBox="0 0 848 260" role="img" aria-label="过去十五分钟入队与成功完成数量折线图">
+<svg viewBox="0 0 848 260" role="img" aria-label="近 {{ $minutes }} 分钟入队与成功完成数量折线图">
 <defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
 <stop stop-color="#6355d9" stop-opacity=".14"/><stop offset="100%" stop-color="#6355d9" stop-opacity="0"/>
 </linearGradient></defs>
@@ -211,6 +215,9 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div>
 <small aria-live="polite">悬停或点选折线查看该分钟的数量</small>
 </div>
+@else
+<div class="overview"><p>本窗口暂无吞吐趋势</p>
+@endif
 <aside class="advice">
 @if (!empty($canScale))
 @include('conductor::queue-capacity', ['pools' => $capacityPools ?? []])
@@ -219,7 +226,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @foreach (($fleet['pools'] ?? []) as $role => $pool)
 @php
     $target = $stale ? null : ($pool['target'] ?? (($pool['extra'] ?? 0) > 0 ? $pool['pods'] + $pool['extra'] : null));
-    if (!config('conductor.embedded') && empty($demo)) {
+    if (!(config('conductor.embedded') && !config('conductor.embedded_panel')) && empty($demo)) {
         $target = $targets[$role]['target'] ?? null;
     }
     $change = $target === null ? null : $target - $pool['pods'];
@@ -238,8 +245,10 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <div>当前 {{ $pool['pods'] }} → 建议 {{ $target ?? '—' }} Pod</div>
 @if (isset($targets[$role]['floor']))
 <small>临时下限 {{ $targets[$role]['floor']['target'] }} Pod · {{ date('H:i:s', $targets[$role]['floor']['expires']) }} 到期</small>
-@elseif (isset($targets[$role]) && ($stale || !isset($pool['target'])))
-<small>沿用 {{ date('H:i:s', $targets[$role]['time']) }} 的建议</small>
+<small>自动建议 {{ $targets[$role]['automatic'] ?? '—' }} Pod</small>
+@endif
+@if (isset($targets[$role]) && ($stale || !isset($pool['target'])) && (!isset($targets[$role]['floor']) || isset($targets[$role]['automatic'])))
+<small>沿用 {{ date('H:i:s', $targets[$role]['automatic_time'] ?? $targets[$role]['time']) }} 的建议</small>
 @endif
 <small>{{ $stale ? '采样已过期' : ($pool['reason'] ?? '等待完整采样') }}</small>
 @if (!$stale && !empty($pool['hold']))
@@ -266,13 +275,12 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div>
 @endforeach
 @endif
-@if (!$stale && $pool['processes'] > 0)<div><small>现有 Pod 内增加 {{ $pool['processes'] }} 进程</small></div>@endif
+@if (!$stale && ($pool['processes'] ?? 0) > 0)<div><small>现有 Pod 内增加 {{ $pool['processes'] }} 进程</small></div>@endif
 </div>
 @endforeach
 <small>稳定 15 分钟，成功样本不足 30 时观察 30 分钟 · 每次最多减 1 个，至少保留 2 个</small></aside>
 
 </div>
-@endif
 @if (!empty($metrics['tail']['top']))
 @php
     $tail = $metrics['tail'];
@@ -376,13 +384,13 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </details></td>
 <td>{{ $instance['usage']['cpu'] ?? '—' }} / {{ $instance['usage']['cores'] ?? '—' }}</td>
 <td>
-<a class="mem-link" title="查看此容器的任务内存 Top 5" href="?minutes={{ $minutes }}&amp;memory={{ rawurlencode($instance['pod'].'/'.($instance['container'] ?? '')) }}#memory">{{ $instance['usage']['memory'] ?? '—' }} / {{ $instance['usage']['limit'] ?? '—' }} ↗</a>
+<a class="mem-link" title="查看容器内存详情和任务 Top 5" href="?minutes={{ $minutes }}&amp;memory={{ rawurlencode($instance['pod'].'/'.($instance['container'] ?? '')) }}#memory">{{ $instance['usage']['memory'] ?? '—' }} / {{ $instance['usage']['limit'] ?? '—' }} ↗</a>
 </td>
 <td>{{ date('H:i:s',$instance['seen']) }}</td></tr>
 @endforeach
 </tbody></table></section>
 <p>心跳统计包含空闲进程，长任务可能漏计，退出进程短时间内可能仍显示。容器按 Pod 和容器名去重。CPU 为两次采样间平均核数，内存含缓存。未采集或未设限显示 —。</p>
-@if (config('conductor.embedded'))
+@if ((config('conductor.embedded') && !config('conductor.embedded_panel')))
 <h2>按队列估算容量</h2>
 <section><table><thead><tr><th>队列</th><th>消费组</th><th>消费者</th><th>容器</th><th>待处理</th><th>现有 Pod 内增加进程</th><th>队列扩容缺口</th><th>消费组 Pod 建议</th></tr></thead>
 <tbody>
@@ -391,16 +399,16 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <td>{{ $stale || $item['processes'] === null ? '—' : '+'.$item['processes'] }}</td><td class="up">{{ $stale || $item['extra'] === null ? '—' : $item['extra'] }}</td>
 @php
     $group = $fleet['pools'][$item['role']] ?? null;
-    $goal = !config('conductor.embedded') && empty($demo)
+    $goal = !(config('conductor.embedded') && !config('conductor.embedded_panel')) && empty($demo)
         ? ($targets[$item['role']]['target'] ?? null) : ($stale ? null : ($group['target'] ?? null));
 @endphp
-<td>{{ $goal === null ? '—' : $group['pods'].' → '.$goal }}</td></tr>
+<td>{{ $goal === null ? '—' : ($group['pods'] ?? '—').' → '.$goal }}</td></tr>
 @endforeach
 </tbody></table></section>
 @else
 @include('conductor::queue-throughput')
 @endif
-<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。要求相同 Pod 连续采样 60 分钟，每次消费组至少 30 个成功耗时样本。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。配置为主动等待的任务只扣除主动回队，异常重试仍保留。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
+<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按固定并发估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。要求相同 Pod 连续采样 60 分钟，每次消费组至少 30 个成功耗时样本。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队保护按配置扣除主动等待和低于阈值的少量异常重试，不影响原始统计。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
 @endif
 @if ($total)
 <h2>队列事件与耗时 · {{ $minutes }} 分钟累计</h2>
@@ -456,7 +464,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <section><table><thead><tr><th>队列</th><th>待消费</th><th>顺序等待</th><th>旧版失败阻塞组</th><th>延迟集合</th><th>其中已到期待转入</th><th>取出未确认</th><th>其中已过期可重投</th><th>队头未变 (秒)</th><th>采样</th></tr></thead>
 <tbody>
 @foreach ($snapshot['rows'] as $row)
-<tr class="{{ $row['data_status'] !== 'ok' || ($row['ordered_failed'] ?? 0) > 0 || $row['expired_reserved_count'] > 0 ? 'warn' : '' }}">
+<tr class="{{ $row['data_status'] !== 'ok' || ($row['ordered_failed'] ?? 0) > 0 || ($row['expired_reserved_count'] ?? 0) > 0 ? 'warn' : '' }}">
 <td>@if ($row['connection'] !== 'redis')<small>{{ $row['connection'] }} / </small>@endif{{ $row['queue'] }}</td>
 @foreach (['ready_count','ordered_waiting','ordered_failed','delayed_count','due_delayed_count','reserved_count','expired_reserved_count'] as $key)
 <td>{{ $row[$key] ?? '—' }}</td>
@@ -468,7 +476,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <p>延迟集合含定时任务和延迟重试。到期后需由消费者转回待消费。取出未确认包括正在执行和失联后尚未回收的任务。超过 retry_after 可被重新投递，不代表最终失败。队头未变表示连续观察到同一任务的时长，无法反映完整等待时间。</p>
 @endif
 </main>
-@if (!config('conductor.embedded'))
+@if (!(config('conductor.embedded') && !config('conductor.embedded_panel')))
 @include('conductor::queue-sidebar')
 @endif
 </body></html>

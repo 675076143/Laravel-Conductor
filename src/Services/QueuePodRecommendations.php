@@ -110,10 +110,12 @@ class QueuePodRecommendations
                 || $floor['target'] > static::maxPods()) {
                 continue;
             }
+            $autoTime = $targets[$pool]['time'] ?? null;
             $automatic = $targets[$pool]['target'] ?? null;
             if ($floor['target'] > ($automatic ?? 0)) {
                 $targets[$pool] = ['target' => $floor['target'], 'time' => $floor['time']];
             }
+            $targets[$pool]['automatic_time'] = $autoTime;
             $targets[$pool]['automatic'] = $automatic;
             $targets[$pool]['floor'] = $floor;
         }
