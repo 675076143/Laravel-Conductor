@@ -67,3 +67,19 @@ foreach (range(110, 124) as $minute) {
     $target = $scaler->recommend($pool, $normal, $history, $minute)['target'];
     checkOrder($target === ($minute < 124 ? 4 : 3), 'elastic peak ages out after fifteen minutes');
 }
+
+$budget = new Robin6750\LaravelConductor\Services\WorkerBudget();
+checkOrder($budget->slots(['cores' => 2, 'cpu' => 1.65]) === 0, 'CPU reserve');
+checkOrder($budget->slots(['cores' => 2, 'cpu' => null]) === 0, 'missing CPU baseline');
+checkOrder($budget->slots(['limit' => 1024, 'memory' => 600]) === 1, 'memory reserve');
+checkOrder($budget->slots(['limit' => 1024, 'memory' => 100]) === 2, 'gradual growth');
+checkOrder($budget->keepWarm([4], [2], 100) === [4], 'retain warm workers');
+checkOrder($budget->keepWarm([4], [5], 119) === [5], 'rising demand cancels grace');
+checkOrder($budget->keepWarm([4], [2], 130) === [4], 'restart grace');
+checkOrder($budget->keepWarm([4], [2], 160) === [2], 'grace expires');
+config(['conductor.isolate_high_memory' => true]);
+checkOrder(in_array('--max-jobs=1', WorkerPlan::command('high-memory'), true), 'high-memory exits after one');
+checkOrder(!in_array('--max-jobs=1', WorkerPlan::command('io'), true), 'keep IO warm');
+config(['conductor.isolate_high_memory' => false]);
+checkOrder($budget->ioLimit(8, ['limit' => 1024, 'memory' => 600]) === 4, 'reduce I/O near ceiling');
+checkOrder($budget->ioLimit(8, ['limit' => 1024, 'memory' => 900]) === 1, 'serial I/O under pressure');

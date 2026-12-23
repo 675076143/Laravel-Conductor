@@ -35,6 +35,13 @@ return [
     'pod_uid' => env('POD_UID'),
     'failed_minutes' => 10080,
     'panel_metrics' => true,
+    'resource_profiles' => env('CONDUCTOR_RESOURCE_PROFILES', false),
+    'resource_budget' => env('CONDUCTOR_RESOURCE_BUDGET', false),
+    'worker_reserve_mb' => 128,
+    'worker_reserve_cores' => 0.1,
+    'shrink_grace_seconds' => 30,
+    'isolate_high_memory' => env('CONDUCTOR_ISOLATE_HIGH_MEMORY', false),
+    'io_concurrency' => (int) env('CONDUCTOR_IO_CONCURRENCY', 1),
     'memory_details' => env('CONDUCTOR_MEMORY_DETAILS', false),
     'recycle_mb' => (int) env('CONDUCTOR_RECYCLE_MB', 0),
     // Only named classes with intentional release() delays. Never suppress exception retries.

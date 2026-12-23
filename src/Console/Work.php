@@ -7,11 +7,13 @@ use Illuminate\Queue\Worker;
 use Robin6750\LaravelConductor\Services\QueueFleet;
 use Robin6750\LaravelConductor\Services\QueueContainerUsage;
 use Robin6750\LaravelConductor\Services\WorkerPlan;
+use Robin6750\LaravelConductor\Services\WorkerBudget;
 
 final class Work extends Command
 {
     protected $signature = 'conductor:work {--fixed : Keep all configured slots running}';
     protected $description = 'Run the six Redis worker pools with bounded, gradual concurrency';
+    private ?WorkerBudget $budget = null;
     private bool $stopping = false;
     private array $children = [];
     private array $exited = [];
@@ -45,6 +47,11 @@ final class Work extends Command
             pcntl_signal($signal, function () { $this->stopping = true; });
         }
         $heartbeat = $next = 0;
+        if (!$fixed && config('conductor.resource_budget', false)) {
+            $this->budget = new WorkerBudget();
+            // Spread the first balance tick across pods. Signal handlers remain active.
+            $next = time() + (abs(crc32($instance)) % 3);
+        }
         $unavailable = false;
         try {
             while (!$this->stopping) {
@@ -148,6 +155,13 @@ final class Work extends Command
         }
         $memory = !empty($usage['limit']) ? $usage['memory'] / $usage['limit'] : 0;
         $hot = $memory >= 0.75 || (!empty($usage['cores']) && $usage['cpu'] >= 0.85 * $usage['cores']);
+        $slots = 2;
+        if ($this->budget) {
+            $slots = $this->budget->slots($usage);
+            if (!$hot) {
+                $target = $this->budget->keepWarm($counts, $target, $now);
+            }
+        }
         if (!$draining) {
             foreach (array_reverse($this->children, true) as $pid => $child) {
                 $queue = $child['queue'];
@@ -163,7 +177,7 @@ final class Work extends Command
             if ($this->stopping || $started >= 2) {
                 break;
             }
-            if ($count >= $target[$queue] || ($hot && $count >= $limits[$queue][0])
+            if ($count >= $target[$queue] || (($hot || $started >= $slots) && $count >= $limits[$queue][0])
                 || ($this->backoff[$queue]['until'] ?? 0) > $now) {
                 continue;
             }

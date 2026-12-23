@@ -294,6 +294,25 @@ Elastic mode starts at seven workers and can grow to 24 with the default configu
 
 [Worker options](src/Services/WorkerPlan.php) · [Process manager](src/Console/Work.php)
 
+### Optional resource controls and I/O concurrency
+
+These features default to off. Merge new keys into published `config/conductor.php`, refresh configuration and restart workers. Enable sampling first and test each control separately in staging.
+
+| Environment variable | Behavior |
+| --- | --- |
+| `CONDUCTOR_RESOURCE_PROFILES=true` | Shows one sample from the last hour per identifier. Each process writes at most once per minute per identifier to Redis. Requires `getrusage`. CPU includes nested calls, off-CPU time includes scheduling delays, and memory is the signed PHP heap change. |
+| `CONDUCTOR_RESOURCE_BUDGET=true` | Staggers elastic managers by 0–2 seconds. Estimates new slots using 0.1 cores and 128 MiB per worker below 85% CPU and 75% memory. Keeps minimums and adds 30 seconds of warm retention before normal scale-down. |
+| `CONDUCTOR_ISOLATE_HIGH_MEMORY=true` | Adds `--max-jobs=1` to managed `high-memory` workers. Reduces retained memory at the cost of more starts. |
+| `CONDUCTOR_IO_CONCURRENCY=4` | Allows four concurrent operations inside each `CoroutineIoJob` on `io`, capped at 32. A tight resource budget halves concurrency or forces serial execution. |
+
+Tune `worker_reserve_cores`, `worker_reserve_mb` and `shrink_grace_seconds` in configuration. Dimensions without quotas are skipped. Admission estimates cannot prevent OOMs. Embedded middleware can wrap execution with `JobResources::start()` and `JobResources::finish($start, $identifier)`.
+
+#### Concurrent I/O inside one job
+
+Extend `Robin6750\LaravelConductor\CoroutineIoJob`. Return a list of closures created at runtime from `protected function operations(): array`. Implement `protected function complete(array $results): void` to receive results in input order. `Conductor::dispatch` chooses `io` unless you specify another queue.
+
+This experimental executor uses the Swoole coroutine scheduler. Without Swoole, inside an existing coroutine or at concurrency one, operations run serially. Provide a serial fallback and independent coroutine-aware clients with timeouts. Avoid shared transactions, connections and request state. Blocking calls do not automatically become asynchronous. On failure the executor stops taking new operations, drains those in flight and rethrows. Laravel retries the whole job, so side effects must be idempotent. Ordinary Laravel jobs still run one at a time per process.
+
 ### Preview process changes
 
 Elastic scheduling is off by default. With three pods, a `redis / smart-default` range of `[2, 15]` gives a cluster range of 6–45. Adjust `process_preview` to reflect your deployment. Set it to `[]` to disable simulation when running without the elastic manager.

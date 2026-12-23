@@ -37,6 +37,9 @@ final class WorkerPlan
         }
         $args = [PHP_BINARY, base_path('artisan'), 'queue:work', 'redis', "--queue=$queue",
             "--sleep=$sleep", "--tries=$tries", "--timeout=$timeout", "--memory=$memory", '--quiet'];
+        if ($queue === 'high-memory' && config('conductor.isolate_high_memory', false)) {
+            $args[] = '--max-jobs=1';
+        }
         return $queue === 'high-cpu' ? ['nice', '-n', '10', ...$args] : $args;
     }
 

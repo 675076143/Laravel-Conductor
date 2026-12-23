@@ -302,6 +302,8 @@ $delayed->delete();
 Illuminate\Support\Carbon::setTestNow();
 
 $cache->forget(config('conductor.decision_prefix').':'.ExampleTask::class);
+checkOrder(\Robin6750\LaravelConductor\Services\JobResources::start() === null, 'sampling opt-in');
+config(['conductor.resource_profiles' => true]);
 Conductor::dispatch(new ExampleTask('ordinary'));
 $item = take($q, 'ordinary', 'smart-default');
 checkOrder($item->payload()['queue_observation']['smart_route'] === 'auto', 'automatic routing');
@@ -309,6 +311,16 @@ $app['events']->dispatch(new Illuminate\Queue\Events\JobProcessing('redis', $ite
 $item->fire();
 $app['events']->dispatch(new Illuminate\Queue\Events\JobProcessed('redis', $item));
 checkOrder(JobProfile::firstOrFail()->success_count === 1, 'profile');
+$sample = \Robin6750\LaravelConductor\Services\JobResources::recent([ExampleTask::class])[ExampleTask::class] ?? null;
+checkOrder($sample && $sample['cpu_ms'] >= 0 && $sample['other_ms'] >= 0 && isset($sample['heap_bytes']), 'resource sample');
+$io = new class extends \Robin6750\LaravelConductor\CoroutineIoJob {
+    public array $completed = [];
+    protected function operations(): array { return [static fn () => 1, static fn () => 2]; }
+    protected function complete(array $results): void { $this->completed = $results; }
+};
+checkOrder(Conductor::prepareJob($io, null) === 'io', 'automatic IO routing');
+$io->handle();
+checkOrder($io->completed === [1, 2] && Conductor::prepareJob($io, 'critical') === 'critical', 'serial fallback and explicit route');
 $report = app(\Robin6750\LaravelConductor\Services\QueuePanelMetrics::class)->report(time() + 60);
 $summary = $report['groups']['queues']['redis / smart-default'] ?? [];
 checkOrder(($summary['done'] ?? 0) === 1 && $summary['runtime_ms']['n'] === 1
@@ -341,6 +353,9 @@ foreach (['', '/routing', '/profiles', '/ordered', '/failed'] as $path) {
     $response = $app['router']->dispatch($request);
     if ($path === '') {
         checkOrder(str_contains($response->getContent(), 'q-workspace') && str_contains($response->getContent(), '成功 / 分钟'), 'navigation and throughput');
+    }
+    if ($path === '/profiles') {
+        checkOrder(str_contains($response->getContent(), 'CPU / 非 CPU') && str_contains($response->getContent(), ' KiB'), 'resource profile table');
     }
     if ($path === '/failed') {
         checkOrder(str_contains($response->getContent(), 'RuntimeException')

@@ -45,8 +45,11 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 <button>查询</button><a href="{{ route(config('conductor.route_name').'.profiles', [], false) }}">重置</a>
 </form>
 <section><table>
+@if (!empty($resources))
+<caption style="text-align:left;padding:12px 16px">近一小时单次样本 · CPU 包含同步子调用，非 CPU 耗时包含等待及调度。内存变化为 PHP 堆净增减。</caption>
+@endif
 <thead><tr><th>任务</th><th>画像推算</th><th>缓存队列</th><th>执行次数<small>成功 / 失败</small></th>
-<th>加权耗时<small>最近一次</small></th><th>加权内存峰值<small>最近一次</small></th><th>更新时间</th></tr></thead>
+<th>加权耗时<small>最近一次</small></th><th>加权内存峰值<small>最近一次</small></th>@if (!empty($resources))<th>CPU / 非 CPU<small>采样时间</small></th><th>内存变化</th>@endif<th>更新时间</th></tr></thead>
 <tbody>
 @forelse ($profiles as $profile)
 @php
@@ -67,6 +70,14 @@ em{color:#ad5700;font-style:normal}tr:hover td{background:#faf9ff}
 <td>{{ round($profile->avg_memory_peak / 1048576, 2) }} MiB<small>{{ round($profile->last_memory_peak / 1048576, 2) }} MiB</small></td>
 @else
 <td>—</td><td>—</td>
+@endif
+@if (!empty($resources))
+@if ($sample = $resources[$name] ?? null)
+<td>{{ $sample['cpu_ms'] }} / {{ $sample['other_ms'] }} ms<small>{{ date('H:i:s', $sample['time']) }}</small></td>
+<td>{{ sprintf('%+.2f', $sample['heap_bytes'] / 1024) }} KiB</td>
+@else
+<td>—</td><td>—</td>
+@endif
 @endif
 <td>{{ $profile->updated_at ?? '—' }}</td></tr>
 @empty

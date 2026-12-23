@@ -130,7 +130,8 @@ final class QueuePanelController
             $cached = null;
         }
 
-        return response()->view('conductor::queue-profiles', compact('profiles', 'cached', 'search', 'sort', 'sorts'))
+        $resources = \Robin6750\LaravelConductor\Services\JobResources::recent($profiles->pluck('job_class')->all());
+        return response()->view('conductor::queue-profiles', compact('resources', 'profiles', 'cached', 'search', 'sort', 'sorts'))
             ->header('Cache-Control', 'private, no-store');
     }
 

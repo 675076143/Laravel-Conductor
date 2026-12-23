@@ -350,6 +350,25 @@ php artisan conductor:work
 
 [查看进程参数](src/Services/WorkerPlan.php) · [查看进程管理逻辑](src/Console/Work.php)
 
+### 可选的资源调度和 I/O 并发
+
+以下选项默认关闭。升级后将新增配置合入已发布的 `config/conductor.php`，刷新配置并重启常驻进程。建议先只开启采样，再在测试环境逐项启用。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `CONDUCTOR_RESOURCE_PROFILES=true` | 画像页展示一小时内的单次样本。每个进程对同一标识每分钟最多写一次 Redis。需要 `getrusage`。CPU 含同步子调用，非 CPU 时间包含等待与调度，内存为 PHP 堆净变化。 |
+| `CONDUCTOR_RESOURCE_BUDGET=true` | 弹性管理器启动错开 0–2 秒。在 CPU 配额 85% 和内存上限 75% 以内，按每个新进程 0.1 核、128 MiB 预留估算可新增数量。保留下限，正常缩容前额外保温 30 秒。 |
+| `CONDUCTOR_ISOLATE_HIGH_MEMORY=true` | 管理器给 `high-memory` 增加 `--max-jobs=1`。降低跨任务内存残留，但会增加启动开销。 |
+| `CONDUCTOR_IO_CONCURRENCY=4` | 仅针对 `io` 上的 `CoroutineIoJob`。每个任务最多并行 4 个独立操作，硬上限 32。资源预算不足时减半或串行。 |
+
+`worker_reserve_cores`、`worker_reserve_mb` 和 `shrink_grace_seconds` 可手动调整。缺少配额时跳过对应维度。预算只控制新增进程，无法保证不发生 OOM。嵌入模式自有中间件可用 `JobResources::start()` 和 `JobResources::finish($start, $identifier)` 包围业务执行。
+
+#### 一个任务内并发 I/O
+
+继承 `Robin6750\LaravelConductor\CoroutineIoJob`，实现 `protected function operations(): array` 返回运行时创建的闭包列表，`protected function complete(array $results): void` 按输入顺序接收结果。`Conductor::dispatch` 默认选择 `io`，显式队列优先。
+
+该实验模式使用 Swoole 协程调度器，未安装扩展、已在协程内或并发数为 1 时串行执行。每个操作都要支持串行回退，并使用独立、带超时、可协程让出的客户端。不要共享事务、连接或请求状态。不会自动把阻塞调用转换为异步。任意操作失败后停止领取新操作，等待已启动操作结束并抛出异常。Laravel 重试整个任务，所有副作用必须幂等。普通 Laravel 任务仍然逐条执行。
+
 ### 模拟调整进程数
 
 默认关闭动态调度。在面板「进程调度模拟」中，可以查看每条通用队列的在线进程数、估算忙碌率和集群目标。以 3 个 Pod 为例，把 `redis / smart-default` 的 `process_preview` 范围设为 `[2, 15]`，表示每个 Pod 保留 2 到 15 个进程，整组目标在 6 到 45 之间。请按实际部署修改范围，设为 `[]` 可关闭模拟。

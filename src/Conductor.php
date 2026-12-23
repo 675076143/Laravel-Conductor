@@ -78,7 +78,7 @@ final class Conductor
             throw new \LogicException('Enable Conductor on producers and workers before dispatching.');
         }
         $automatic = $queue === null;
-        $queue ??= QueueDecider::pickQueue(ProfileJob::identifier($job));
+        $queue ??= $job instanceof CoroutineIoJob ? 'io' : QueueDecider::pickQueue(ProfileJob::identifier($job));
         if (!in_array($queue, self::SMART_QUEUES, true)) {
             throw new \InvalidArgumentException('Unknown Conductor queue');
         }

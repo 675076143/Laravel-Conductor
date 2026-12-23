@@ -21,6 +21,7 @@ final class ProfileJob
 
     public function handle($job, callable $next)
     {
+        $resources = Services\JobResources::start();
         $start = hrtime(true);
         $success = false;
         try {
@@ -31,8 +32,12 @@ final class ProfileJob
             try {
                 $message = $job->job ?? null;
                 if (!$message || !$message->isReleased()) {
-                    JobProfile::recordSample(self::identifier($job), (hrtime(true) - $start) / 1e9,
-                        memory_get_peak_usage(true), $success && !($message && $message->hasFailed()));
+                    $duration = (hrtime(true) - $start) / 1e9;
+                    $peak = memory_get_peak_usage(true);
+                    $name = self::identifier($job);
+                    Services\JobResources::finish($resources, $name);
+                    JobProfile::recordSample($name, $duration,
+                        $peak, $success && !($message && $message->hasFailed()));
                 }
             } catch (\Throwable $error) {
                 // A failed observation must never cause a second execution.
