@@ -331,6 +331,7 @@ $snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1')
 checkOrder(substr_count($metrics()->getContent(), 'conductor_queue_pending_jobs{') === 6, 'pending jobs');
 checkOrder(is_array($snapshot['metrics']) && is_array($snapshot['fleet']), 'snapshot reports');
 checkOrder($snapshot['fleet']['workers'] === 1, 'worker heartbeat');
+checkOrder(isset($snapshot['fleet']['process_preview']['redis / smart-default']), 'process preview included in snapshot');
 $snapshot['metrics'] = $report;
 cache()->store('redis')->put(config('conductor.panel_prefix').':v1', $snapshot, 180);
 foreach (['', '/routing', '/profiles', '/ordered', '/failed'] as $path) {
@@ -361,6 +362,7 @@ $app->instance('request', $request);
 checkOrder(str_contains($app['router']->dispatch($request)->getContent(), '容器内存详情'), 'container view');
 checkOrder(QueueContainerMemory::sample('/missing-cgroup') === null, 'unsupported cgroup');
 $store = cache()->store('redis');
+(static function () { require __DIR__.'/process-preview.php'; })();
 (static function (array $snapshot) { require __DIR__.'/scaling-panel.php'; })($snapshot);
 $controls = view('conductor::queue-capacity', ['targets' => [], 'pools' => ['smart-worker' => ['pods' => 2]]])->render();
 checkOrder(str_contains($controls, '/capacity/smart-worker'), 'capacity form route');

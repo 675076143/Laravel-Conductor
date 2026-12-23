@@ -28,3 +28,19 @@
 @endforeach
 </tbody></table></section>
 <p>吞吐按所选窗口内成功完成的 Job 数计算，不含失败和回队。扩缩容仍按 15 分钟负载估算。@unless ($complete) 采样不完整或已过期，暂不显示速率。@endunless</p>
+@if (!empty($fleet['process_preview']))
+<h2>进程调度模拟 <small>smart-worker · 仅观察</small></h2>
+<section><table>
+<thead><tr><th>队列</th><th>每 Pod 范围</th><th>在线</th><th>已领取</th><th>估算空闲</th><th>估算忙碌率</th><th>集群目标</th><th>判断</th></tr></thead>
+<tbody>
+@foreach ($fleet['process_preview'] as $label => $plan)
+<tr><td>{{ preg_replace('~^redis / ~', '', $label) }}</td>
+<td>{{ $plan['min'] }} – {{ $plan['max'] }}</td><td>{{ $plan['workers'] }}</td>
+<td>{{ $stale ? '—' : ($plan['busy'] ?? '—') }}</td><td>{{ $stale ? '—' : ($plan['idle'] ?? '—') }}</td>
+<td>{{ !$stale && isset($plan['busy']) ? round(100 * $plan['busy'] / $plan['workers'], 1).'%' : '—' }}</td>
+<td><strong>{{ $stale ? '—' : ($plan['target'] ?? '—') }}</strong></td>
+<td>{{ $stale ? '采样过期' : $plan['reason'] }}</td></tr>
+@endforeach
+</tbody></table></section>
+<p>忙碌率按 Redis 已领取数除以在线进程数估算，长任务心跳缺失可能造成偏差。按近 15 分钟负载和当前领取量预留 25% 容量，回收前观察 3 分钟。模拟范围来自配置，不会启停进程或改变 Pod 建议。</p>
+@endif

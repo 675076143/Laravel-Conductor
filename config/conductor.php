@@ -47,6 +47,12 @@ return [
     'critical_patterns' => ['Critical', 'Urgent', 'Emergency', 'Alert', 'RealTime'],
     'manual_pod_max' => 30,
     'ordered_labels' => false,
+    // Per-Pod simulation bounds only. Set to [] to hide the preview.
+    'process_preview' => [
+        'redis / smart-default' => [2, 15], 'redis / long-running' => [1, 4],
+        'redis / high-memory' => [1, 2], 'redis / high-cpu' => [1, 1],
+        'redis / critical' => [1, 1], 'redis / io' => [1, 1],
+    ],
     'pools' => [],
     'retired_queues' => [], // connection => queue names, still sampled for residual work
     'queues' => ['redis' => \Robin6750\LaravelConductor\Conductor::SMART_QUEUES],
