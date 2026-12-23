@@ -3,6 +3,7 @@
 .wl-row{display:grid;grid-template-columns:146px repeat(var(--pods),minmax(72px,1fr)) 110px 86px 60px;align-items:center;text-align:center;gap:8px;padding:5px 0;min-width:var(--matrix);border-top:1px solid #f1f1f6;font-size:13px}
 .wl-row:first-child{border:none;color:var(--muted);font-size:12px}
 .wl-row>span:first-child{position:sticky;left:0;background:white;align-self:stretch;display:grid;align-content:center;text-align:left;z-index:1;overflow-wrap:anywhere}
+.wl-total{border-top:1px solid var(--line);padding:12px 0 4px;font-weight:600}
 .wl-row small{display:block;color:var(--muted);margin-top:3px}
 .wl-row a{text-decoration:none;color:var(--violet);white-space:nowrap}
 .wl-node{display:flex;align-items:center;justify-content:center}
@@ -65,6 +66,6 @@
 <span class="{{ !$stale && !empty($fleet['capacity'][$label]['backlog']) ? 'cm-risk' : '' }}">{{ $stale ? '—' : ($fleet['capacity'][$label]['backlog'] ?? '—') }}</span>
 </div>
 @endforeach
-<div class="wl-row"><span>在线进程合计</span>@foreach ($nodes as $node)<strong>{{ $node['workers'] }}</strong>@endforeach</div>
+<div class="wl-row wl-total"><span>在线进程合计</span>@foreach ($nodes as $node)<strong>{{ $node['workers'] }}</strong>@endforeach</div>
 </div>
 <div class="wl-guide"><span>在线进程 / 配置上限</span><span>目标分配参考线</span>橙色斜纹表示缺少心跳 · 点击水位查看容器内存</div>

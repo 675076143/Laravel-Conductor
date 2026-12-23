@@ -37,7 +37,9 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:13px}
 th,td{padding:12px 14px;border-bottom:1px solid #efeff2;white-space:nowrap}
 th{color:#656876;background:#fcfcfd;font-weight:500}th[colspan]{text-align:center}
 th:first-child,td:first-child{text-align:left}td:first-child{position:sticky;left:0;background:white;max-width:320px;white-space:normal;overflow-wrap:anywhere}
-tr:hover td{background:#fafaff}tr:last-child td{border:0}.warn,strong{color:#ac470e;background:#fff4e2}
+tr:hover td{background:#fafaff}tr:last-child td{border:0}.warn{color:#995318}
+p.warn,summary.warn{background:#fff8ed;border-radius:8px;padding:8px 12px}
+.live.is-stale:before{background:#c4812e}
 input{padding:9px 12px;border:1px solid #dcdde3;border-radius:8px}summary{cursor:pointer}
 details{margin:14px 0}details section{margin-top:10px}.up{color:#037f6d;font-weight:650}
 @media(max-width:850px){main{padding:16px}.cards,.fleet{row-gap:12px}.periods a{padding:5px 8px}.overview{grid-template-columns:1fr}.cards,.fleet{grid-template-columns:repeat(2,1fr)}.plot{padding:12px}td:first-child{position:static}}
@@ -67,13 +69,13 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <a href="{{ !empty($demo) ? '/conductor/failed?demo=1' : route(config('conductor.route_name').'.failed', [], false) }}">失败任务 ↗</a>
 </div></nav>
 @if (!$snapshot)
-<strong>暂无可用快照，请检查采集任务和共享缓存。</strong>
+<strong class="warn">暂无可用快照，请检查采集任务和共享缓存。</strong>
 @if (!empty($canScale))
 @include('conductor::queue-capacity', ['pools' => []])
 @endif
 @else
-<div class="toolbar"><small class="live">采样于 {{ date('Y-m-d H:i:s T', $snapshot['time']) }} · 每分钟刷新
-@if (time() - $snapshot['time'] > 90)<strong>采样已过期</strong>@endif</small>
+<div class="toolbar"><small class="live{{ time() - $snapshot['time'] > 90 ? ' is-stale' : '' }}">采样于 {{ date('Y-m-d H:i:s T', $snapshot['time']) }} · 每分钟刷新
+@if (time() - $snapshot['time'] > 90)<strong class="warn">采样已过期</strong>@endif</small>
 <div class="periods" aria-label="消费统计范围">
 @foreach (\Robin6750\LaravelConductor\Services\QueuePanelMetrics::WINDOWS as $range)
 <a href="?minutes={{ $range }}&amp;memory={{ rawurlencode(is_string($memoryScope ?? null) ? $memoryScope : 'all') }}" @if ($minutes === $range) aria-current="true" @endif>近 {{ $range }} 分钟</a>

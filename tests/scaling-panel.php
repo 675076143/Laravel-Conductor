@@ -47,6 +47,7 @@ foreach (['rollout', 'recovery', 'floor'] as $scenario) {
         'snapshot' => $example, 'minutes' => 15, 'memoryScope' => 'all', 'memoryDetail' => null,
         'targets' => ['smart-worker' => $point], 'canScale' => true, 'capacityPools' => $example['fleet']['pools'],
     ])->render();
+    checkOrder(!preg_match('/\.warn\s*,\s*strong\s*\{/', $html), 'normal labels do not inherit warning styles');
     checkOrder(!str_contains($html, '缩容 -3') && str_contains($html, match ($scenario) {
         'rollout' => '发布中', 'recovery' => '约 13 分钟', 'floor' => '自动建议 6 Pod',
     }), $scenario);
