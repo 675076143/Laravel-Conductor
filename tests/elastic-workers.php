@@ -33,3 +33,8 @@ $snapshot['fleet']['pools']['smart-worker']['rollout'] = true;
 checkOrder($allocate($snapshot, 0) === [5, 4, 6], 'freeze on rollout');
 checkOrder(in_array('--tries=1', WorkerPlan::command('long-running'), true), 'long running retry policy');
 config(['conductor.elastic_workers' => false]);
+
+$recycle = config('conductor.recycle_mb');
+config(['conductor.recycle_mb' => 512]);
+checkOrder(in_array('--memory=512', WorkerPlan::command('smart-default'), true), 'allow post-job memory sweep');
+config(['conductor.recycle_mb' => $recycle]);

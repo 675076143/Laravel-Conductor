@@ -3,6 +3,7 @@
 namespace Robin6750\LaravelConductor\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Queue\Worker;
 use Robin6750\LaravelConductor\Services\QueueFleet;
 use Robin6750\LaravelConductor\Services\QueueContainerUsage;
 use Robin6750\LaravelConductor\Services\WorkerPlan;
@@ -114,7 +115,9 @@ final class Work extends Command
             proc_close($child['process']);
             unset($this->children[$pid]);
             $queue = $this->exited[$pid] = $child['queue'];
-            if (!$child['draining'] && $status['exitcode'] !== 0) {
+            // Laravel returns 12 after a completed job when the memory limit is reached.
+            // Routine recycling must never back off the entire pool.
+            if (!$child['draining'] && !in_array($status['exitcode'], [Worker::EXIT_SUCCESS, Worker::EXIT_MEMORY_LIMIT], true)) {
                 $delay = min(60, 2 * ($this->backoff[$queue]['delay'] ?? 1));
                 $this->backoff[$queue] = ['until' => $now + $delay, 'delay' => $delay];
                 $this->warn("$queue worker $pid exited unexpectedly. Retry in $delay seconds.");

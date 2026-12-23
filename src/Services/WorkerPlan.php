@@ -31,6 +31,10 @@ final class WorkerPlan
     public static function command(string $queue): array
     {
         [$sleep, $tries, $timeout, $memory] = self::OPTIONS[$queue];
+        if ($queue === 'smart-default') {
+            // Allow the existing post-job collector to run before the worker exits.
+            $memory = max($memory, min(512, (int) config('conductor.recycle_mb', 0)));
+        }
         $args = [PHP_BINARY, base_path('artisan'), 'queue:work', 'redis', "--queue=$queue",
             "--sleep=$sleep", "--tries=$tries", "--timeout=$timeout", "--memory=$memory", '--quiet'];
         return $queue === 'high-cpu' ? ['nice', '-n', '10', ...$args] : $args;

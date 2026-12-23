@@ -14,6 +14,10 @@ if (($argv[1] ?? null) === 'queue:work') {
         exit(0);
     });
     file_put_contents("$dir/live-$pid", $queue);
+    if ($queue === 'smart-default' && count(glob("$dir/recycle-*")) < 4) {
+        touch("$dir/recycle-$pid");
+        exit(12);
+    }
     while (true) {
         sleep(1);
     }
