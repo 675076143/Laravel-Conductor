@@ -117,6 +117,12 @@ LUA, 1, $id, self::history($next, '待核实'), self::history($next, '已入队'
         return in_array($target, Conductor::SMART_QUEUES, true) ? $target : null;
     }
 
+    public function parameters(string $id): array
+    {
+        $job = $this->findFailed($id);
+        return $job ? FailureParameters::inspect($job->payload, $id) : ['notice' => '失败记录已过期'];
+    }
+
     public function recent(int $page): array
     {
         $rows = [];

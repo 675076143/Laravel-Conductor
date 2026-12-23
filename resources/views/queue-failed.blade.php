@@ -25,6 +25,7 @@ dialog input[type=checkbox]{width:16px;height:16px;accent-color:#6942da;margin:0
 .actions button:enabled:hover{filter:brightness(.94)}
 @media(max-width:480px){dialog form{padding:18px}.actions button{flex:1;padding:9px 6px}}
 p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}td:last-child,th:last-child{text-align:right}
+.params{background:#f6f7fa;border:1px solid #e5e8ee;border-radius:10px;padding:14px;max-width:min(64vw,780px);max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 monospace;color:#354156;text-align:left}
 </style>@if (!(config('conductor.embedded') && !config('conductor.embedded_panel')))
 @include('conductor::queue-tables')
 @endif
@@ -47,6 +48,10 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 <details><summary title="{{ $job['name'] }}">{{ $job['short'] }}</summary>
 <p>Job ID　{{ $job['id'] }}<br>异常类型　{{ $job['error'] }}<br>连接　{{ $job['connection'] }}</p>
 @if ($job['retry'])<p>重试 ID　{{ $job['retry']['id'] ?? '—' }} · {{ $job['retry']['status'] ?? '—' }}</p>@endif
+@if (empty($demo) && request()->user()?->can(config('conductor.retry_ability', 'retryConductor')))
+<strong>投递参数</strong> <small>部分敏感字段已隐藏</small>
+<pre class="params" data-parameters="{{ $job['id'] }}" aria-live="polite">正在读取…</pre>
+@endif
 </details>
 <small>队列 {{ $job['queue'] }}　·　尝试 {{ $job['attempts'] ?? '—' }} 次
 @if (!empty($job['tags'])) · 标签 {{ $job['tags'] }}@endif
@@ -88,4 +93,24 @@ p{overflow-wrap:anywhere}.notice{background:#e4ecff;padding:14px;color:#294572}t
 <footer><span>每页最多 50 条 · 点击 Job 名称展开详情</span>
 @if ($page > 1)<a href="?legacy={{ (int) request()->boolean('legacy') }}&amp;page={{ $page-1 }}">上一页</a>@endif
 @if (!empty($result['more']))<a href="?legacy={{ (int) request()->boolean('legacy') }}&amp;page={{ $page+1 }}">下一页</a>@endif
-</footer></section></main></body></html>
+</footer></section></main><script>
+document.querySelectorAll('pre[data-parameters]').forEach(box => {
+    const details = box.closest('details');
+    details.addEventListener('toggle', async () => {
+        if (!details.open || box.dataset.loaded) return;
+        box.dataset.loaded = '1';
+        const url = new URL(location.href);
+        url.searchParams.set('parameters', box.dataset.parameters);
+        try {
+            const response = await fetch(url, {cache: 'no-store', headers: {Accept: 'application/json'}});
+            const data = await response.json();
+            box.textContent = data.notice ?? JSON.stringify(data.parameters, null, 2);
+            if (!response.ok) delete box.dataset.loaded;
+        } catch {
+            box.textContent = '加载失败，请重新展开';
+            delete box.dataset.loaded;
+        }
+    });
+});
+</script>
+</body></html>

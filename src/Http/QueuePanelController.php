@@ -134,15 +134,26 @@ final class QueuePanelController
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function failed(Request $request, QueueFailures $failures): Response
+    public function failed(Request $request, QueueFailures $failures): Response|\Illuminate\Http\JsonResponse
     {
         $page = max(1, min(10000, (int) $request->query('page', 1)));
+        $id = $request->query('parameters');
+        $headers = ['Cache-Control' => 'private, no-store'];
+        if ($id !== null && !$request->user()?->can(config('conductor.retry_ability', 'retryConductor'))) {
+            return response()->json(['notice' => '无权查看投递参数'], 403, $headers);
+        }
         try {
             if ($request->boolean('legacy') && config('conductor.legacy_failure_prefix')) {
                 $failures = app(\Robin6750\LaravelConductor\Services\LegacyQueueFailures::class);
             }
+            if ($id !== null) {
+                return response()->json($failures->parameters($id), 200, $headers, JSON_INVALID_UTF8_SUBSTITUTE);
+            }
             $result = $failures->recent($page);
         } catch (\Throwable) {
+            if ($id !== null) {
+                return response()->json(['notice' => '参数暂时无法读取'], 503, $headers);
+            }
             $result = null;
         }
         return response()->view('conductor::queue-failed', compact('page', 'result'))->header('Cache-Control', 'private, no-store');

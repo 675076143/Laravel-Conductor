@@ -96,6 +96,15 @@ LUA, 2, $this->index(), $this->key($id), json_encode($row, JSON_THROW_ON_ERROR),
         return ['rows' => $rows, 'more' => count($ids) > 50];
     }
 
+    public function parameters(string $id): array
+    {
+        if (!Str::isUuid($id)) {
+            return ['notice' => '无效任务 ID'];
+        }
+        $raw = $this->driver()->getConnection()->hget($this->key($id), 'payload');
+        return $raw ? FailureParameters::inspect($raw, $id) : ['notice' => '消息已清理或已重试'];
+    }
+
     private function eligible(array $row): bool
     {
         return !empty($row['queue']) && (!$row['until'] || $row['until'] > time());
