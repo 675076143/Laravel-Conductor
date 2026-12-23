@@ -15,7 +15,7 @@ Laravel Conductor routes Redis jobs by runtime and memory use, coordinates order
 
 **Get started** · [Why not Horizon?](#why-not-horizon) · [Installation](#installation) · [Dispatching](#dispatching) · [Dashboard](#dashboard)<br>
 **How it works** · [Shared queues](#queues) · [Job profiles](#profiles) · [Ordered jobs](#ordered)<br>
-**Operations** · [Kubernetes](#scaling) · [Retries](#failures) · [Migration](#migration) · [Tests](#tests)
+**Operations** · [Kubernetes](#scaling) · [CPU spikes](#cpu) · [Retries](#failures) · [Migration](#migration) · [Tests](#tests) · [Roadmap](ROADMAP.md)
 
 ## 💡 Introduction
 
@@ -65,7 +65,7 @@ Automatic routing checks the first four rows in order. You can select any of the
 | ⚙️ `high-cpu` | Transcoding | Explicit only |
 | 🌐 `io` | API calls or file transfers | Explicit only |
 
-Queue names do not set OS priorities or resource limits. Reserve workers for `critical` to isolate alerts. Limit concurrent `high-memory` workers to control memory use.
+The manager launches `high-cpu` workers with `nice -n 10` to lower their scheduling priority. This does not impose a CPU quota. Reserve workers for `critical` to isolate alerts. Limit concurrent `high-memory` workers to control memory use.
 
 <a id="installation"></a>
 
@@ -277,6 +277,23 @@ Run one manager per container. It needs Linux CLI, `pcntl`, `proc_open`, `nice` 
 - Stale snapshots, overlapping rollouts and unavailable Redis preserve existing targets. New pods begin at their minimum. CPU at 85% of quota or memory at 75% pauses extra growth. At 85% memory the manager steps back toward minimums.
 - On shutdown or scale-down, child processes receive `SIGTERM` and finish their current jobs. Allow enough termination grace for the longest job. For fixed capacity, use `php artisan conductor:work --fixed`. If using Supervisor, supervise only the manager with `autorestart=true` and sufficient `stopwaitsecs`.
 
+### How many workers start in each pod?
+
+Elastic mode starts at seven workers and can grow to 24 with the default configuration. Each pod also runs one manager. `--fixed` starts workers in stages until every queue reaches its maximum, 24 workers in total by default. Include overlapping pods in your memory budget during rollouts.
+
+| Queue | Workers per pod | Idle sleep (s) | Tries | Timeout (s) | Memory threshold (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `smart-default` | 2–15 | 1 | 2 | 120 | 128* |
+| `long-running` | 1–4 | 1 | 1 | 900 | 1024 |
+| `high-memory` | 1–2 | 1 | 2 | 600 | 4096 |
+| `critical` | 1 | 3 | 3 | 60 | 512 |
+| `high-cpu` | 1 | 1 | 2 | 300 | 512 |
+| `io` | 1 | 1 | 3 | 180 | 256 |
+
+\* These are the Laravel worker options passed by `conductor:work`. For `smart-default`, `--memory` uses `recycle_mb` clamped to 128–512 MiB. Laravel checks this exit threshold between jobs. A running job can exceed it. With the default 900-second timeout for `long-running`, set the Redis connection’s `retry_after` above 900 seconds and check for longer job-level overrides.
+
+[Worker options](src/Services/WorkerPlan.php) · [Process manager](src/Console/Work.php)
+
 ### Preview process changes
 
 Elastic scheduling is off by default. With three pods, a `redis / smart-default` range of `[2, 15]` gives a cluster range of 6–45. Adjust `process_preview` to reflect your deployment. Set it to `[]` to disable simulation when running without the elastic manager.
@@ -294,6 +311,19 @@ Open `/conductor` to compare arrivals, completions, backlog and latency. The sid
 Since v1.7.3, each row represents a queue and each column a pod. The number inside a cell shows **online workers / configured maximum**. The fill shows that ratio. A dashed line marks the pod’s share of the cluster target. Orange stripes indicate missing heartbeats. Select a cell to inspect container memory.
 
 A full cell can still have idle workers. Check estimated utilization and pending jobs alongside it. Utilization uses Redis reservations as a proxy. Long jobs may outlive their heartbeat. CPU and memory come from Linux cgroups. Missing samples mean unknown usage.
+
+![Queue water levels across five pods with simulated workloads](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/cluster.png)
+
+In this example, all five `high-cpu` cells show `1/1`, yet only one worker has a reservation. Estimated utilization is 20%. Meanwhile all 14 `long-running` workers are busy and 26 jobs are waiting. Five pods can host up to 20 export workers, so the process target can rise from 14 to 18 while the pod target stays at five.
+
+<a id="cpu"></a>
+
+### Diagnosing CPU spikes
+
+1. **Align timestamps.** Compare container CPU with pod creation times, image revisions and worker counts in the same time zone. If fresh pods spike together with few jobs, measure Laravel boot cost. Starting new children in existing pods also incurs that cost.
+2. **Check demand by queue.** Compare arrivals, reservations, runtime P90 and end-to-end P99. Short bursts can finish between snapshots. In application logs, count job starts and distinct active workers by pod and PID in ten-second intervals.
+3. **Separate synchronous calls from Redis deliveries.** A Redis batch job that invokes `dispatchSync` for 100 items occupies one worker. Count those calls separately to avoid inflating backlog or adding child runtimes to a parent duration that already includes them.
+4. **Verify the bottleneck.** Check CPU quota, throttling and process samples. Wall time includes database and network waits. If profiling confirms a CPU-heavy batch, cap its concurrency in staging and compare peak CPU, time to drain and end-to-end P99 for other queues.
 
 ### Queue overview
 

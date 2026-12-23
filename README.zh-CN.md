@@ -16,7 +16,7 @@ Laravel Conductor 根据任务画像选择 Redis 队列，并在一个面板里�
 
 **快速开始**　[Why not Horizon?](#why-not-horizon) · [安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
 **工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered)<br>
-**生产运维**　[集群扩缩容](#scaling) · [失败与重试](#failures) · [从 Horizon 迁移](#migration)
+**生产运维**　[集群扩缩容](#scaling) · [CPU 排查](#cpu) · [失败与重试](#failures) · [从 Horizon 迁移](#migration) · [路线图](ROADMAP.zh-CN.md)
 
 ---
 
@@ -88,7 +88,7 @@ Conductor 提供六条通用队列。前四条可由画像自动选择，所有�
 | ⚙️ `high-cpu` | 视频转码、计算密集型转换 | 仅显式指定 |
 | 🌐 `io` | 调用外部 API、传输文件 | 仅显式指定 |
 
-队列名不会改变进程的资源上限或调度优先级。
+`conductor:work` 使用 `nice -n 10` 降低 `high-cpu` 进程的调度优先级。它不会设置 CPU 配额。
 
 例如，要让告警不受报表积压影响，请为 `critical` 保留独立消费者。要限制大图处理的内存占用，可以减少每个 Pod 中消费 `high-memory` 的进程数。
 
@@ -333,6 +333,23 @@ php artisan conductor:work
 
 缩容和停止时向子进程发送 SIGTERM，由 Laravel 完成当前任务后退出。请按最长任务配置容器退出宽限期。固定容量回退可运行 `php artisan conductor:work --fixed`，仍会分批启动。若继续使用 Supervisor，只守护一个主进程，设置 `autorestart=true` 和足够长的 `stopwaitsecs`，避免同时再启动旧的消费者组。
 
+### 每个 Pod 会启动多少进程？
+
+默认弹性模式从 7 个消费者起步，最多 24 个，另有一个管理进程。`--fixed` 分批启动到上限，默认是 24 个消费者。发布前请按副本数和滚动发布时可能重叠的 Pod 数估算内存。
+
+| 队列 | 每 Pod 进程数 | 空闲休眠（秒） | 尝试次数 | 超时（秒） | 内存阈值（MiB） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `smart-default` | 2–15 | 1 | 2 | 120 | 128* |
+| `long-running` | 1–4 | 1 | 1 | 900 | 1024 |
+| `high-memory` | 1–2 | 1 | 2 | 600 | 4096 |
+| `critical` | 1 | 3 | 3 | 60 | 512 |
+| `high-cpu` | 1 | 1 | 2 | 300 | 512 |
+| `io` | 1 | 1 | 3 | 180 | 256 |
+
+\* 表中是 `conductor:work` 传给 Laravel 的默认参数。`smart-default` 的 `--memory` 取 `recycle_mb` 并限制在 128 到 512 MiB 之间。这是进程退出检查阈值，任务执行时仍可能超过它。对于默认的 900 秒长任务超时，请将 Redis 连接的 `retry_after` 设为大于 900 秒，并检查 Job 自定义超时。
+
+[查看进程参数](src/Services/WorkerPlan.php) · [查看进程管理逻辑](src/Console/Work.php)
+
 ### 模拟调整进程数
 
 默认关闭动态调度。在面板「进程调度模拟」中，可以查看每条通用队列的在线进程数、估算忙碌率和集群目标。以 3 个 Pod 为例，把 `redis / smart-default` 的 `process_preview` 范围设为 `[2, 15]`，表示每个 Pod 保留 2 到 15 个进程，整组目标在 6 到 45 之间。请按实际部署修改范围，设为 `[]` 可关闭模拟。
@@ -355,9 +372,22 @@ php artisan conductor:work
 
 水位满格时，进程也可能全部空闲。请结合估算忙碌率和待处理数判断是否需要扩容。
 
-下图为早期版本的 Blade 页面，使用模拟任务和负载数据。
+![五个 Pod 的队列水位矩阵（模拟数据）](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/cluster.png)
+
+图中 `high-cpu` 的五格都显示 `1/1`，只有一个任务已领取，估算忙碌率为 20%。`long-running` 的 14 个进程全部忙碌，还有 26 个任务待处理。五个 Pod 最多可运行 20 个长任务进程，所以可以先从 14 增至 18，Pod 目标仍为 5。
+
+<a id="cpu"></a>
+
+### 如何排查 CPU 突增
+
+1. **对齐时间。** 将容器 CPU 曲线、Pod 创建时间、镜像版本和进程数放在同一时区比较。新 Pod 同时启动且几乎没有任务时，检查 Laravel 启动开销。已有 Pod 内增加子进程也会产生启动开销。
+2. **按队列核对负载。** 对照入队量、已领取数、执行 P90 和端到端 P99。短任务可能在两次快照之间结束。按 10 秒统计应用日志中的任务开始数和活跃进程数，结合 Pod 名和 PID 去重。
+3. **区分同步调用和 Redis 投递。** 一个 Redis 批任务用 `dispatchSync` 处理 100 个明细，只占用一个消费者。把同步调用单独统计，避免把它们当成新增积压或重复计算父子耗时。
+4. **验证瓶颈。** 对照 CPU 配额、限流和进程采样。执行耗时包含数据库和网络等待。若确认是批量计算导致的峰值，先在测试环境限制该类任务并发，再比较 CPU、积压消化时间和其他队列的端到端 P99。
 
 ### 队列总览
+
+以下三张截图来自早期版本，使用模拟任务和负载数据。
 
 先看待处理趋势，再对照入队和完成速率、端到端 P99 以及消费组的扩缩容建议。
 
