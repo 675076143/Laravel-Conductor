@@ -33,11 +33,13 @@ final class QueueScaleDown
             if ($fleet['containers'] === null) {
                 $sample['block'] = '容器身份不完整';
             }
+            $pool['elastic'] = $role === 'smart-worker' && config('conductor.elastic_workers', false);
             $pool += $this->recommend($pool, $sample, $history, $minute);
             // Expose demand even when a recent hold short-circuited the recommendation.
             if ($role === 'smart-worker') {
                 $trend = [];
-                for ($t = $minute - self::WINDOW + 1; $t <= $minute; ++$t) {
+                $window = $pool['elastic'] ? 15 : self::WINDOW;
+                for ($t = $minute - $window + 1; $t <= $minute; ++$t) {
                     $point = $history[$t % self::WINDOW] ?? [];
                     $trend[$t] = ($point['minute'] ?? null) === $t && empty($point['block'])
                         ? [$point['need'], $point['peak'] ?? ''] : null;
@@ -68,6 +70,7 @@ final class QueueScaleDown
                     return ['block' => "$queue 心跳或快照不完整"] + $result;
                 }
                 if (!empty($row['ordered_failed'])) {
+                    $result['ordered_failed'] = true;
                     $result['hold'] ??= "$queue 顺序任务失败阻塞";
                 }
                 // Only discount a fresh burst on a dedicated queue. Keep it in demand below.
@@ -159,8 +162,10 @@ final class QueueScaleDown
         $valid = 0;
         $stable = 0;
         $low = ($sample['samples'] ?? 0) < 30;
-        $required = $low ? 30 : 15;
-        for ($i = 0; $i < self::WINDOW; ++$i) {
+        $elastic = !empty($pool['elastic']);
+        $window = $elastic ? 15 : self::WINDOW;
+        $required = $elastic ? ($low ? 10 : 5) : ($low ? 30 : 15);
+        for ($i = 0; $i < $window; ++$i) {
             $point = $history[($minute - $i) % self::WINDOW] ?? [];
             $present = ($point['minute'] ?? null) === $minute - $i;
             if ($present && $i < $required && $point['block']) {
@@ -174,12 +179,21 @@ final class QueueScaleDown
             if ($stable === $i && $point['identity'] === $sample['identity']) {
                 ++$stable;
             }
-            if ($i < 5 && isset($point['hold'])) {
+            // A cleared ready/due queue should not block the entire fleet for five minutes.
+            // Keep the full veto for failures, retries, expired leases and ordered failures.
+            $transient = $elastic && !empty($point['causes']) && empty($point['ordered_failed']);
+            foreach ($point['causes'] ?? [] as $issue) {
+                if (!empty($issue['failed']) || !empty($issue['released']) || !empty($issue['expired'])) {
+                    $transient = false;
+                }
+            }
+            $holdMinutes = $transient ? 1 : 5;
+            if ($i < $holdMinutes && isset($point['hold'])) {
                 $when = $i ? date('H:i', $point['minute'] * 60)." 采样（{$i} 分钟前）" : '本次采样';
                 if (empty($point['causes'])) {
                     return $hold + ['reason' => $when.' · '.$point['hold']];
                 }
-                return $hold + ['reason' => $when.' · 暂缓缩容', 'hold' => $point['causes'], 'hold_minute' => $point['minute']];
+                return $hold + ['reason' => $when.' · 暂缓缩容', 'hold' => $point['causes'], 'hold_minute' => $point['minute'], 'hold_minutes' => $holdMinutes];
             }
             if ($point['need'] > $peak['need']) {
                 $peak = $point;
@@ -190,7 +204,7 @@ final class QueueScaleDown
             return ['target' => null, 'reason' => $basis.'已观测峰值需 '.$peak['need'].' Pod']
                 + $this->recovery($stable, $required);
         }
-        $reason = $basis.($peak['peak'] ?: '无占用')." · 近 60 分钟有效 $valid 次，峰值需 ".$peak['need'].' Pod';
+        $reason = $basis.($peak['peak'] ?: '无占用')." · 近 $window 分钟有效 $valid 次，峰值需 ".$peak['need'].' Pod';
         if ($peak['need'] >= $pods) {
             return $hold + ['reason' => $reason];
         }

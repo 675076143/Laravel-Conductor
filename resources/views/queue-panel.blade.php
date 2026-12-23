@@ -81,6 +81,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 </div></div>
 @php
     $fleet = $snapshot['fleet'] ?? null;
+    $elasticPool = !empty($fleet['pools']['smart-worker']['elastic']);
     $stale = time() - $snapshot['time'] > 90;
     $display = static fn ($label) => preg_replace('~^redis / ~', '', $label);
     $metrics = $snapshot['metrics'] ?? null;
@@ -222,7 +223,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @if (!empty($canScale))
 @include('conductor::queue-capacity', ['pools' => $capacityPools ?? []])
 @endif
-<h2>扩缩容建议 <small>15 分钟负载 · 近 60 分钟有效峰值</small></h2>
+<h2>扩缩容建议 <small>15 分钟负载 · {{ $elasticPool ? '弹性池近 15 分钟' : '近 60 分钟' }}有效峰值</small></h2>
 @foreach (($fleet['pools'] ?? []) as $role => $pool)
 @php
     $target = $stale ? null : ($pool['target'] ?? (($pool['extra'] ?? 0) > 0 ? $pool['pods'] + $pool['extra'] : null));
@@ -298,7 +299,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @if (!$stale && ($pool['processes'] ?? 0) > 0)<div><small>现有 Pod 内增加 {{ $pool['processes'] }} 进程</small></div>@endif
 </div>
 @endforeach
-<small>稳定 15 分钟，成功样本不足 30 时观察 30 分钟 · 每次最多减 1 个，至少保留 2 个</small></aside>
+<small>稳定 {{ $elasticPool ? 5 : 15 }} 分钟，成功样本不足 30 时观察 {{ $elasticPool ? 10 : 30 }} 分钟 · 每次最多减 1 个，至少保留 2 个</small></aside>
 
 </div>
 @if (!empty($metrics['tail']['top']))
@@ -429,7 +430,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 @else
 @include('conductor::queue-throughput')
 @endif
-<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按{{ config('conductor.elastic_workers') ? '每 Pod 配置上限' : '固定并发' }}估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。扩容优先使用当前有效缺口。缩容要求相同 Pod 连续稳定 15 分钟，消费组成功耗时样本不足 30 时需稳定 30 分钟。峰值取最近 60 分钟的有效采样。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有待消费、到期未转入、领取超时、最终失败或回队时维持。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队保护按配置扣除主动等待和低于阈值的少量异常重试，不影响原始统计。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
+<details><summary>如何估算 Pod 数量？</summary><p>配置了进程上限的消费组先使用现有 Pod 内的自动扩容余量，按单队列配置上限估算额外 Pod；smart-worker 按{{ config('conductor.elastic_workers') ? '每 Pod 配置上限' : '固定并发' }}估算。跨组和共享并发上限的队列不单独分配。每分钟需求为 15 分钟平均入队量加上待消费和已到期任务的十分之一。单 Pod 每分钟容量按该队列最大消费者数 × 45 秒 ÷ 执行 P90 秒数估算。各队列共享 Pod，取最大缺口。遇到失败、释放、过期领取、样本不足、心跳不一致或快照过期时跳过该队列。</p><p>缩容按整个消费组判断，表中同组建议不可累加。扩容优先使用当前有效缺口。弹性 smart-worker 要求相同 Pod 连续稳定 5 分钟，低于 30 条成功耗时样本时需 10 分钟，参考最近 15 分钟峰值。其他消费组分别为 15、30 和 60 分钟。按已领取数与消费需求估算峰值，预留 25% 容量，共用进程池合并需求，跨组队列按全量计入各组。最近 5 次采样有领取超时、顺序阻塞、最终失败或回队时维持。待消费和到期未转入在弹性池只保护当次采样，其余消费组保护 5 次。独占队列若待消费数不超过空闲进程数、队头未持续阻塞且等待不超过 5 秒、近 15 分钟等待样本至少 15 条且等待 P99 不超过 5 秒，则瞬时排队只计入负载，不单独阻止缩容。展示最近一次触发的采样及其前 15 个完整分钟的事件。回队保护按配置扣除主动等待和低于阈值的少量异常重试，不影响原始统计。回队按次数计，同一个任务可能多次回队，主动回队可能是等待锁或限流。每次最多减 1 个，至少保留 2 个。建议仅依据队列负载，请复核长周期峰值、CPU、内存和容灾配置，面板不会自动调整副本。</p></details>
 @endif
 @if ($total)
 <h2>队列事件与耗时 · {{ $minutes }} 分钟累计</h2>

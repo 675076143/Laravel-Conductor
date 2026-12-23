@@ -60,14 +60,17 @@ final class Work extends Command
                         try {
                             $snapshot = cache()->store('redis')->get(config('conductor.panel_prefix').':v1', []);
                             $redis = app('redis')->connection(config('queue.connections.redis.connection', 'default'));
-                            $ready = [];
+                            $ready = $reserved = [];
                             foreach ($limits as $queue => [$min, $max]) {
                                 $ready[$queue] = $min === $max ? 0 : $redis->llen('queues:'.$queue);
-                                if (!is_int($ready[$queue])) {
+                                if ($ready[$queue] > 0) {
+                                    $reserved[$queue] = $redis->zcard('queues:'.$queue.':reserved');
+                                }
+                                if (!is_int($ready[$queue]) || !is_int($reserved[$queue] ?? 0)) {
                                     throw new \RuntimeException('Unavailable Redis queue depth');
                                 }
                             }
-                            $target = WorkerPlan::allocate($snapshot, $instance, $limits, $target, $ready, $now);
+                            $target = WorkerPlan::allocate($snapshot, $instance, $limits, $target, $ready, $now, $reserved);
                             $unavailable = false;
                         } catch (\Throwable) {
                             if (!$unavailable) {

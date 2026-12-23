@@ -26,3 +26,11 @@ $result = QueueProcessPreview::sample($fleet, [$row], ['end' => 5, 'groups' => [
     $name => ['in' => 10, 'runtime_ms' => ['n' => 50, 90 => 100]],
 ]]], $limits, $history, 5);
 checkOrder($result[$name]['target'] === 27, 'pending work prevents reclaim');
+
+$fleet['capacity'][$name]['backlog'] = 0;
+$changed = [];
+foreach ([15, 12, 14, 15] as $i => $workers) {
+    $fleet['instances']['a']['queues'][$name] = $workers;
+    $changed = QueueProcessPreview::sample($fleet, [$row], ['end' => 20 + $i], $limits, $changed, 20 + $i);
+}
+checkOrder($changed[$name]['target'] === 4, 'process changes alone do not restart low-load observation');

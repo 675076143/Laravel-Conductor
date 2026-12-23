@@ -6,6 +6,7 @@
     $group = $fleet['pools']['smart-worker'] ?? [];
     $decision = $targets['smart-worker'] ?? [];
     $series = $fleet['demand_trend'] ?? [];
+    $peakWindow = !empty($group['elastic']) ? 15 : 60;
     $maximum = null;
     foreach ($series as $minute => $point) {
         if ($point !== null && $point[0] >= ($maximum ?? 0)) {
@@ -47,7 +48,7 @@
 @if (!isset($group['target']) && isset($decision['target']) && empty($decision['floor'])) · 沿用历史建议 @endif
 @if (isset($group['recovery'])) · 稳定 {{ $group['recovery']['stable'] }}/{{ $group['recovery']['required'] }} 分钟 @endif
 @if (isset($decision['floor'])) · 临时下限 {{ $decision['floor']['target'] }} Pod，{{ date('H:i:s', $decision['floor']['expires']) }} 到期 @endif
-@if (isset($group['hold_minute']))<small>{{ implode('、', array_map($display, array_keys($group['hold']))) }} · 无新增阻塞时，{{ date('H:i', ($group['hold_minute'] + 5) * 60) }} 重新评估该次采样</small>@endif
+@if (isset($group['hold_minute']))<small>{{ implode('、', array_map($display, array_keys($group['hold']))) }} · 无新增阻塞时，{{ date('H:i', ($group['hold_minute'] + ($group['hold_minutes'] ?? 5)) * 60) }} 重新评估该次采样</small>@endif
 @endif
 </div>
 </div>
@@ -80,8 +81,8 @@
 </div>
 <div class="cm-key">每格为在线进程数，底条表示进程数占配置上限的比例。深紫表示达到上限，橙色表示缺少心跳。点击 Pod 查看内存。</div>
 @if ($maximum !== null)
-<h3>近 60 分钟 Pod 需求峰值 · {{ $maximum }} Pod</h3>
-<small>{{ $bottleneck ?: '无占用' }} · 最近一次峰值 {{ date('H:i',$peakMinute*60) }} · {{ date('H:i',($peakMinute+60)*60) }} 移出窗口。柱高表示采样时估算的需求，灰色表示缺少有效数据。</small>
+<h3>近 {{ $peakWindow }} 分钟 Pod 需求峰值 · {{ $maximum }} Pod</h3>
+<small>{{ $bottleneck ?: '无占用' }} · 最近一次峰值 {{ date('H:i',$peakMinute*60) }} · {{ date('H:i',($peakMinute+$peakWindow)*60) }} 移出窗口。柱高表示采样时估算的需求，灰色表示缺少有效数据。</small>
 <div class="cm-bars">
 @foreach ($series as $minute => $point)
 <span title="{{ date('H:i',$minute*60) }} · {{ $point === null ? '缺少有效数据' : $point[0].' Pod '.$point[1] }}" class="{{ $point === null ? 'gap' : ($point[0] === 0 ? 'zero' : ($point[0] === $maximum ? 'peak' : '')) }}" style="height:{{ round(100*($point[0] ?? 0)/$scale,1) }}%"></span>

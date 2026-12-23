@@ -42,15 +42,23 @@ final class QueueProcessPreview
             }
             $load = (($stats['in'] ?? 0) / 15 + $pending / 10) * $p90 / 45000;
             $need = max(count($pods) * $min, (int) ceil(max($busy / 0.75, $load)));
-            $identity = sha1(json_encode([$counts, $min, $max]));
+            // Changing slot counts is the expected result of a decision, not a new fleet.
+            ksort($counts);
+            $identity = sha1(json_encode([array_keys($counts), $min, $max]));
+            $base['runtime_p90_ms'] = $p90;
             $history = $previous[$label] ?? [];
             $recent = ($history['identity'] ?? null) === $identity ? ($history['samples'] ?? []) : [];
-            $samples = [$minute => $pending ? max($workers, $need) : $need];
+            // Keep actual demand in history. An instantaneous queue depth only vetoes
+            // this minute; sustained pressure continues to protect every sample.
+            $samples = [$minute => max($need, min($workers, $busy + $pending))];
             for ($i = 1; $i <= 3 && isset($recent[$minute - $i]); ++$i) {
                 $samples[$minute - $i] = $recent[$minute - $i];
             }
             $peak = max($samples);
             $target = min(count($pods) * $max, max($need, count($samples) === 4 ? min($workers, $peak) : $workers));
+            if ($pending) {
+                $target = max($workers, $target);
+            }
             $reason = match (true) {
                 $need > count($pods) * $max => '达到进程上限',
                 $pending && $need < $workers => '有积压，暂停回收',

@@ -41,7 +41,7 @@ final class WorkerPlan
     }
 
     /** All managers use the same sorted snapshot. Never multiply a global backlog by Pod count. */
-    public static function allocate(array $snapshot, string $instance, array $limits, array $current, array $ready, int $now): array
+    public static function allocate(array $snapshot, string $instance, array $limits, array $current, array $ready, int $now, array $reserved = []): array
     {
         $fleet = $snapshot['fleet'] ?? [];
         $age = $now - ($snapshot['time'] ?? 0);
@@ -66,7 +66,12 @@ final class WorkerPlan
             $waiting = $ready[$queue];
             if ($waiting > 0) {
                 // A new burst may have no latency histogram yet.
-                $target = max($total, $target, ($plan['busy'] ?? $total) + $waiting);
+                $busy = $reserved[$queue] ?? $plan['busy'] ?? $total;
+                $duration = $plan['runtime_p90_ms'] ?? 0;
+                $seconds = max(1, (int) (config('conductor.target_wait_seconds', [])[$queue] ?? 15));
+                // A free slot can process several short jobs within the wait budget.
+                $slots = $duration > 0 ? min($waiting, (int) ceil($waiting * $duration / ($seconds * 1000))) : $waiting;
+                $target = max($total, $target, $busy + $slots);
             } elseif (!isset($plan['target'])) {
                 continue;
             }

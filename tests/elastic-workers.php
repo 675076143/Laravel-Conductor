@@ -38,3 +38,32 @@ $recycle = config('conductor.recycle_mb');
 config(['conductor.recycle_mb' => 512]);
 checkOrder(in_array('--memory=512', WorkerPlan::command('smart-default'), true), 'allow post-job memory sweep');
 config(['conductor.recycle_mb' => $recycle]);
+
+$budget = ['smart-default' => [2, 15]];
+unset($snapshot['fleet']['pools']['smart-worker']['rollout']);
+$snapshot['fleet']['process_preview'][$label] = ['target' => 8, 'runtime_p90_ms' => 100, 'busy' => 15];
+$plan = WorkerPlan::allocate($snapshot, 'a/smart-worker', $budget, ['smart-default' => 5], ['smart-default' => 30], 101, ['smart-default' => 1]);
+checkOrder($plan['smart-default'] === 5, 'use live reservations and spare slots for short bursts');
+$snapshot['fleet']['process_preview'][$label]['runtime_p90_ms'] = 15000;
+$plan = WorkerPlan::allocate($snapshot, 'a/smart-worker', $budget, ['smart-default' => 5], ['smart-default' => 30], 101, ['smart-default' => 15]);
+checkOrder($plan['smart-default'] === 15, 'long burst still scales to capacity');
+
+$scaler = new Robin6750\LaravelConductor\Services\QueueScaleDown();
+$pool = ['pods' => 4, 'processes' => 0, 'elastic' => true];
+$normal = ['samples' => 200, 'need' => 2, 'peak' => 'smart-default', 'identity' => 'stable', 'block' => null];
+$queueing = ['hold' => 'pending', 'causes' => [$label => ['ready' => 6]]];
+$history = [];
+foreach (range(100, 104) as $minute) {
+    $result = $scaler->recommend($pool, $normal, $history, $minute);
+    checkOrder($result['target'] === ($minute < 104 ? null : 3), 'five stable minutes before shrinking');
+}
+checkOrder($scaler->recommend($pool, $queueing + $normal, $history, 105)['target'] === 4, 'protect active backlog');
+checkOrder($scaler->recommend($pool, $normal, $history, 106)['target'] === 3, 'cleared backlog no longer blocks');
+$incident = ['hold' => 'failed', 'causes' => [$label => ['failed' => 1]]];
+$scaler->recommend($pool, $incident + $normal, $history, 107);
+checkOrder($scaler->recommend($pool, $normal, $history, 108)['target'] === 4, 'preserve failure protection');
+$scaler->recommend($pool, ['need' => 5] + $normal, $history, 109);
+foreach (range(110, 124) as $minute) {
+    $target = $scaler->recommend($pool, $normal, $history, $minute)['target'];
+    checkOrder($target === ($minute < 124 ? 4 : 3), 'elastic peak ages out after fifteen minutes');
+}

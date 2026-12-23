@@ -48,6 +48,7 @@ return [
     'manual_pod_max' => 30,
     'ordered_labels' => false,
     // Per-Pod simulation bounds only. Set to [] to hide the preview.
+    'target_wait_seconds' => ['smart-default' => 15, 'long-running' => 120, 'high-memory' => 60],
     'elastic_workers' => env('CONDUCTOR_ELASTIC', false),
     'process_preview' => [
         'redis / smart-default' => [2, 15], 'redis / long-running' => [1, 4],
