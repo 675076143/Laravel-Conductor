@@ -14,6 +14,8 @@ use Robin6750\LaravelConductor\CoroutineSafe;
 use Swoole\Coroutine;
 use Swoole\Coroutine\Scheduler;
 use Swoole\Runtime;
+use Robin6750\LaravelConductor\Pool\JobScope;
+use Robin6750\LaravelConductor\Pool\PoolRuntime;
 
 final class IoWorker extends Worker
 {
@@ -48,8 +50,12 @@ final class IoWorker extends Worker
             return parent::runJob($job, $connectionName, $options);
         }
 
+        $pooled = PoolRuntime::supports($job->payload()['data']['commandName']);
         $pending = [$job];
         $limit = max(1, min(32, (int) config('conductor.coroutine_slots', 4)));
+        if ($pooled) {
+            $limit = min($limit, max(1, (int) config('conductor.connection_pools.redis', 4)));
+        }
         if (config('conductor.resource_budget')) {
             $limit = (new WorkerBudget())->ioLimit($limit, QueueContainerUsage::sample());
         }
@@ -60,7 +66,7 @@ final class IoWorker extends Worker
         } catch (\Throwable $error) {
             report($error);
         }
-        if (count($pending) === 1) {
+        if (!$pooled && count($pending) === 1) {
             return parent::runJob($job, $connectionName, $options);
         }
 
@@ -68,11 +74,12 @@ final class IoWorker extends Worker
         $flags = Runtime::getHookFlags();
         $deadline = hrtime(true) + $job->timeout() * 1e9;
         $scheduler = new Scheduler();
-        $scheduler->set(['hook_flags' => SWOOLE_HOOK_NATIVE_CURL]);
+        $scheduler->set(['hook_flags' => SWOOLE_HOOK_NATIVE_CURL | ($pooled ? SWOOLE_HOOK_TCP : 0)]);
         foreach ($pending as $index => $delivery) {
-            $scheduler->add(function () use ($index, $delivery, &$pending, $deadline, $options) {
+            $scheduler->add(function () use ($index, $delivery, &$pending, $deadline, $options, $pooled) {
                 try {
-                    parent::runJob($delivery, 'redis', $options);
+                    $run = fn () => parent::runJob($delivery, 'redis', $options);
+                    $pooled ? JobScope::run($run) : $run();
                 } finally {
                     unset($pending[$index]);
                     if ($pending) {
@@ -85,7 +92,11 @@ final class IoWorker extends Worker
             });
         }
         try {
-            $scheduler->start();
+            if ($pooled) {
+                JobScope::batch(fn () => $scheduler->start());
+            } else {
+                $scheduler->start();
+            }
             if ($pending) {
                 throw new \RuntimeException('Incomplete Swoole delivery, awaiting Redis reservation expiry');
             }

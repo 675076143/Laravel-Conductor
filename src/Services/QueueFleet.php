@@ -3,6 +3,7 @@
 namespace Robin6750\LaravelConductor\Services;
 
 use Illuminate\Queue\Events\Looping;
+use Robin6750\LaravelConductor\Pool\JobScope;
 use Illuminate\Support\Facades\Redis;
 
 final class QueueFleet
@@ -60,6 +61,13 @@ redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]-90)
 redis.call('EXPIRE', KEYS[1], 120)
 LUA, 1, self::key(), $now, $member);
+            if ($queues === 'io' && ($pools = JobScope::stats())) {
+                Redis::connection(config('conductor.metrics_connection'))->eval(<<<'LUA'
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+return redis.call('EXPIRE', KEYS[1], 150)
+LUA, 1, self::key().':leases:'.intdiv($now, 60), $member,
+                    json_encode(['time' => $now, 'pools' => $pools], JSON_THROW_ON_ERROR));
+            }
             if ($container) {
                 $sample = QueueContainerUsage::sample();
                 $resource = self::key() . ':usage:' . intdiv($now, 60);
@@ -105,6 +113,32 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
             }
         } catch (\Throwable) {
             // Missing resource counters must not suppress the heartbeat inventory.
+        }
+        try {
+            $minute = intdiv(time(), 60);
+            $samples = [];
+            foreach ([$minute - 1, $minute] as $period) {
+                $key = self::key().':leases:'.$period;
+                $samples = array_replace($samples, Redis::connection(config('conductor.metrics_connection'))->hgetall($key));
+            }
+            foreach (array_intersect_key($samples, $members) as $member => $raw) {
+                $sample = json_decode($raw, true);
+                if (($sample['time'] ?? 0) < time() - 90) {
+                    continue;
+                }
+                foreach ($sample['pools'] as $name => $stats) {
+                    $row = $report['connection_pools'][$name] ?? ['processes' => 0, 'wait_p99_ms' => 0];
+                    ++$row['processes'];
+                    foreach (['limit', 'idle', 'created', 'discarded', 'timeouts'] as $metric) {
+                        $row[$metric] = ($row[$metric] ?? 0) + $stats[$metric];
+                    }
+                    $row['peak'] = max($row['peak'] ?? 0, $stats['peak']);
+                    $row['wait_p99_ms'] = max($row['wait_p99_ms'], $stats['wait_p99_ms']);
+                    $report['connection_pools'][$name] = $row;
+                }
+            }
+        } catch (\Throwable) {
+            // Connection telemetry is optional and never feeds scaling decisions.
         }
         try {
             $key = self::key().':process-preview:v1';

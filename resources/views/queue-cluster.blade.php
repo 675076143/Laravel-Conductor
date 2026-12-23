@@ -55,5 +55,20 @@
 </div>
 <div class="cm-axis"><span>{{ date('H:i',array_key_first($series)*60) }}</span><span>{{ date('H:i',array_key_last($series)*60) }}</span></div>
 @endif
+@if (!empty($fleet['connection_pools']))
+<h3>协程连接池 <small>仅统计已用池的在线进程 · {{ $stale ? '历史快照' : '批次间采样' }}</small></h3>
+<div style="overflow-x:auto">
+<table style="white-space:nowrap;width:100%">
+<thead><tr><th>用途 / 连接</th><th>进程</th><th>空闲 / 总上限</th><th>单进程借用峰值</th><th>等待 P99 上界</th><th>创建</th><th>回收</th><th>等待超时</th></tr></thead>
+<tbody>
+@foreach ($fleet['connection_pools'] as $name => $pool)
+<tr><td>{{ $name }}</td><td>{{ $pool['processes'] }}</td><td>{{ $pool['idle'] }} / {{ $pool['limit'] }}</td>
+<td>{{ $pool['peak'] }}</td><td>{{ $pool['wait_p99_ms'] }} ms</td><td>{{ $pool['created'] }}</td><td>{{ $pool['discarded'] }}</td>
+<td @if ($pool['timeouts']) class="cm-risk" @endif>{{ $pool['timeouts'] }}</td></tr>
+@endforeach
+</tbody></table>
+</div>
+<small>等待 P99 取各进程最近 256 次成功借用的最大 P99。创建、回收与超时从进程启动累计。队列确认与业务 Redis 独立计数。</small>
+@endif
 </section>
 @endif

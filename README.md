@@ -315,6 +315,8 @@ This experimental executor uses the Swoole coroutine scheduler. Without Swoole, 
 
 #### Concurrent delivery of independent jobs
 
+[Eloquent and Redis pools](docs/coroutine-jobs.md#connection-pools) allow audited jobs to yield during MySQL I/O and release idle sessions before HTTP requests.
+
 [Why can a mixed job keep its existing `handle()` method?](docs/coroutine-jobs.md#why-can-a-mixed-job-keep-its-existing-handle-method) Follow two jobs as they read from SQL, wait for HTTP and write their results.
 
 While A waits for an HTTP response, the same PHP process can start B, C and D. Four independent 200 ms waits can overlap in about 200 ms instead of adding up to 800 ms, ignoring local work. In a separate [12-job benchmark](docs/coroutine-jobs.md#measured-throughput), four slots raised throughput from **7.3 to 19.2 jobs/s**.

@@ -58,6 +58,10 @@ foreach (['rollout', 'recovery', 'floor'] as $scenario) {
 config(['conductor.retired_queues' => $old]);
 
 $cluster = $snapshot['fleet'];
+$cluster['connection_pools'] = ['mysql / writer' => [
+    'limit' => 4, 'idle' => 2, 'processes' => 2, 'peak' => 2, 'wait_p99_ms' => 12.5,
+    'created' => 3, 'discarded' => 1, 'timeouts' => 0,
+]];
 $cluster['instances'] = [];
 for ($i = 1; $i <= 7; ++$i) {
     $cluster['instances'][] = [
@@ -74,6 +78,7 @@ foreach ([false, true] as $stale) {
         'snapshot' => $snapshot, 'minutes' => 15, 'fleet' => $cluster, 'stale' => $stale,
         'display' => static fn ($label) => substr($label, 8), 'targets' => ['smart-worker' => ['target' => 7]],
     ])->render();
+    checkOrder(str_contains($html, 'mysql / writer') && str_contains($html, '12.5 ms'), 'connection pool details');
     checkOrder(substr_count($html, 'class="wl-node"') === 42 && !str_contains($html, ' hidden'), 'all six queues and seven pods visible');
     checkOrder(str_contains($html, '峰值 · 8 Pod') && str_contains($html, '105 → 14') !== $stale, 'cluster peak and stale state');
     checkOrder(substr_count($html, 'class="wl-target"') === ($stale ? 0 : 7), 'hide stale targets');

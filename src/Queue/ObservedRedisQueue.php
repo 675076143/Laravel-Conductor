@@ -113,6 +113,12 @@ class ObservedRedisQueue extends RedisQueue implements OrderedQueue
         }
     }
 
+    public function getConnection()
+    {
+        return $this->redis instanceof \Robin6750\LaravelConductor\Pool\RedisManager
+            ? $this->redis->queueConnection($this->connection) : parent::getConnection();
+    }
+
     /** Stamp immediate pushes at dispatch, including jobs replayed through pushRaw. */
     public function pushRaw($payload, $queue = null, array $options = [])
     {

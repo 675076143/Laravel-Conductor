@@ -154,6 +154,32 @@ Run `conductor:work` or `php artisan queue:work redis --queue=io`. Automatic rou
 
 [IoWorker](../src/Queue/IoWorker.php) reserves consecutive plaintext deliveries of the same class with the same explicit timeout (1–120 seconds). It stops at a different or ordered message without waiting to fill the batch. Each delivery has its own acknowledgement and retry. A process timeout interrupts all remaining jobs. Unacknowledged messages become eligible again when their 180-second reservations expire. Make external writes idempotent. At a fixed process count, compare successful throughput, P99, retries and memory at 1, 2, 4 and 8 slots. Choose the smallest cap that meets your target.
 
+## Connection pools
+
+The default hook covers native cURL. To overlap Eloquent queries, add the following to `config/conductor.php` for audited `CoroutineSafe` classes. Set `CONDUCTOR_CONNECTION_POOLS=true`, refresh configuration and restart workers. Test in isolation first. This integration targets Conductor's `--queue=io` daemon, Laravel 8, mysqlnd, single-endpoint MySQL and standalone PhpRedis. Incompatible runtimes or pre-resolved managers skip installation. Access to unlisted databases, read/write splitting or Redis Cluster inside pooled jobs throws an exception.
+
+```php
+'connection_pools' => [
+    'enabled' => env('CONDUCTOR_CONNECTION_POOLS', false),
+    'jobs' => [CheckStatus::class],
+    'databases' => ['mysql'],
+    'mysql' => 2,
+    'redis' => 4,
+    'wait_seconds' => 2,
+    'idle_seconds' => 60,
+],
+```
+
+Each process can open two connections per MySQL name. Each Redis name gets separate application and queue pools of up to four connections each. The Redis limit also caps coroutine width. Multiply by the maximum process count and rollout pod count, then allow for unpooled connections. A checkout timeout raises an exception subject to Laravel retries. Idle sockets expire on subsequent worker loops and checkouts.
+
+Each message owns its Eloquent wrappers, transaction callbacks and Redis sessions. Laravel HTTP's `RequestSending` event returns idle MySQL sessions before the request. The next query borrows again. Other clients can call `Robin6750\LaravelConductor\Pool\JobScope::releaseIdle()` at a safe boundary. Active transactions stay pinned. Cleanup rolls back unfinished transactions and discards uncertain sessions. Queue acknowledgements use a separate Redis pool.
+
+Select jobs with fixed connection settings, short transactions and ordinary queries. The TCP hook also affects other TCP clients in the process. Never retain clients, native PDO handles, statements, locks or cursors across jobs. Avoid session variables, temporary tables, stored routines, dynamic tenants and nested coroutines. The allowlist is an explicit safety contract. The worker cannot detect every kind of session state.
+
+The cluster panel shows pool counters after a heartbeat. Wait P99 takes the maximum per-process P99 over the latest 256 successful checkouts. Timeouts are counted separately. Disable the pool flag, refresh config and restart to retain only cURL concurrency.
+
+For the integration test, use disposable loopback-only Redis on port 6379 and MySQL with a fresh `conductor_test` database and the fixture credentials in `tests/integration.php`. Start the local HTTP fixture and create the isolated Redis socket marker as described below. Run `php tests/integration.php --pools --queue=io` with `CONDUCTOR_TEST_SOCKET` set.
+
 ## Run a single batch in isolation
 
 With `conductor.coroutine_jobs` enabled in the testing environment, Conductor routes marked jobs to `io` unless a queue was supplied. Run `Experimental\CoroutineWorker::runOnce(4)` on a dedicated nonblocking Redis queue to consume up to four messages. The test runner wires this up. Each message goes through Laravel's worker separately. Ordinary, ordered and encrypted messages run serially.

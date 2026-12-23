@@ -153,6 +153,30 @@ DB::transaction(function () {
 
 [IoWorker](../src/Queue/IoWorker.php) 只领取队首连续同类、相同显式超时（1–120 秒）的普通明文消息。遇到其他类型或有序任务立即停止配对，不等待凑批。每条消息独立确认、回队和重试。进程硬超时会终止同批仍在执行的任务，未确认消息在 180 秒预留期满后可重领。外部写入必须幂等。先从 4 开始，固定进程数，对比 1、2、4、8 下的成功吞吐、P99、重试和内存，再选择满足目标的最小值。
 
+## 连接池
+
+默认只开启 cURL Hook。需要在 Eloquent 查询期间切换任务时，在 `config/conductor.php` 中为已审核的 `CoroutineSafe` 类配置以下选项，设置 `CONDUCTOR_CONNECTION_POOLS=true`，刷新配置并重启消费者。先在隔离环境验证。仅支持 Conductor 的 `--queue=io` 常驻子进程、Laravel 8、mysqlnd、单地址 MySQL 和独立 PhpRedis。驱动或容器绑定不符合条件时不安装协程连接管理器。池内访问未列出的数据库、读写分离连接或 Redis Cluster 会抛出异常。
+
+```php
+'connection_pools' => [
+    'enabled' => env('CONDUCTOR_CONNECTION_POOLS', false),
+    'jobs' => [CheckStatus::class],
+    'databases' => ['mysql'],
+    'mysql' => 2,
+    'redis' => 4,
+    'wait_seconds' => 2,
+    'idle_seconds' => 60,
+],
+```
+
+每进程每个 MySQL 连接名最多 2 条连接，每个 Redis 名称的业务池和队列池各最多 4 条。并发数同时受 Redis 池上限和进程预算约束。估算实例连接数时，还应乘上最大进程数和滚动发布期间的 Pod 数，并加上非池化连接。等待超时会抛出异常，走 Laravel 原有重试策略。空闲连接在后续消费循环和借用时清理。
+
+每条消息拥有独立的 Eloquent 连接对象、事务回调和 Redis 会话。Laravel HTTP 客户端触发 `RequestSending` 时归还当前任务空闲的 MySQL 连接，下一次查询再借。其他客户端可以在安全边界调用 `Robin6750\LaravelConductor\Pool\JobScope::releaseIdle()`。事务中不会提前归还。任务结束时清理未提交事务，丢弃状态不明的连接。队列确认不会复用业务 Redis 的事务连接。
+
+仅选择使用固定配置、短事务和普通查询的任务。TCP Hook 会影响进程内其他 TCP 客户端。不要跨任务持有客户端、原生 PDO、语句、Redis 锁或游标，不要依赖会话变量、临时表、动态租户配置、存储过程或嵌套协程。列表是显式安全承诺，无法自动识别所有会话状态。
+
+集群调度页在收到心跳后展示池统计。等待 P99 是每个进程最近 256 次成功借用的 P99 中的最大值。等待超时单独计数。回退时关闭连接池并刷新配置、重启消费者，保留原有 HTTP 协程。
+
 ## 隔离测试单批任务
 
 下方使用前面的 `CheckStatus` 示例。

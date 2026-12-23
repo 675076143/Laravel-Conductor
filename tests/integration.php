@@ -57,6 +57,21 @@ $app->instance('config', new Illuminate\Config\Repository([
     'view' => ['paths' => [], 'compiled' => sys_get_temp_dir()],
     'session' => ['driver' => 'array', 'lifetime' => 60],
 ]));
+if (in_array('--pools', $argv, true)) {
+    config([
+        'conductor.connection_pools' => [
+            'enabled' => true, 'jobs' => ['PoolProbe'], 'databases' => ['mysql'],
+            'mysql' => 2, 'redis' => 4, 'idle_seconds' => 1, 'wait_seconds' => 0.5,
+        ],
+        'database.connections.mysql' => [
+            'driver' => 'mysql', 'host' => '127.0.0.1', 'database' => 'conductor_test',
+            'username' => 'conductor', 'password' => 'fixture', 'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci', 'prefix' => '',
+        ],
+        'database.redis.default' => ['host' => '127.0.0.1', 'port' => 6379, 'database' => 0],
+        'database.redis.cache' => ['host' => '127.0.0.1', 'port' => 6379, 'database' => 1, 'persistent' => true],
+    ]);
+}
 $app->instance('request', Request::create('/conductor'));
 $app->instance('log', new Psr\Log\NullLogger());
 foreach ([
@@ -94,6 +109,10 @@ function take($q, $name, $queue = 'io') {
     $job = $q->pop($queue);
     checkOrder($job && unserialize($job->payload()['data']['command'])->name === $name, $name);
     return $job;
+}
+if (in_array('--pools', $argv, true)) {
+    require __DIR__.'/pools.php';
+    exit;
 }
 if (in_array('--coroutine-jobs', $argv, true)) {
     require __DIR__.'/coroutine-jobs.php';

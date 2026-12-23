@@ -18,6 +18,7 @@ final class ConductorServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/conductor.php', 'conductor');
+        Pool\PoolRuntime::register($this->app);
     }
 
     public function boot(): void
