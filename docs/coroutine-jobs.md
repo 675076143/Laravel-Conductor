@@ -69,6 +69,29 @@ class CheckStatus implements ShouldQueue, CoroutineSafe
 }
 ```
 
+### Which steps yield?
+
+Consider a hypothetical 500 ms job. These durations illustrate how to estimate the share of time spent waiting. They are separate from the benchmark above.
+
+| Step | Duration | Can another job run in this process during the step? |
+| --- | ---: | --- |
+| Eloquent or synchronous PDO query | 20 ms | No |
+| Network wait through a supported native cURL call | 450 ms | Yes |
+| Parse the response and compute the result in PHP | 20 ms | No |
+| Synchronous database write | 10 ms | No |
+
+Four serial jobs take about two seconds. Suppose all four are ready and each sends its request immediately after its query. Their waits begin at 20, 40, 60 and 80 ms. The first response arrives at 470 ms. Each job then needs 30 ms to process and write its result. In this idealized case the batch finishes at about 590 ms. Network timing, synchronous work and scheduling overhead affect the actual duration.
+
+```text
+Http::get() / Http::post() / SDK
+  → Guzzle CurlHandler
+  → curl_exec()
+  → SWOOLE_HOOK_NATIVE_CURL
+  → suspend this job → run other ready jobs → resume at the original call
+```
+
+Direct native cURL calls can yield too. With Guzzle, check the selected handler. An SDK that uses PHP streams or a custom blocking transport bypasses this hook.
+
 ### Where does the request pause?
 
 The [experimental worker](../src/Experimental/CoroutineWorker.php) runs each eligible delivery in its own coroutine. The scheduler enables only `SWOOLE_HOOK_NATIVE_CURL`. When Laravel’s HTTP client uses a supported native cURL call through Guzzle, Swoole can suspend the coroutine while it waits for the network. It preserves the call stack and local variables and lets another runnable coroutine proceed. When the response arrives, the original coroutine resumes at the suspended call and receives its own result. Your handler reads the return value as usual, without an explicit `await` or callback.
@@ -82,7 +105,7 @@ The [experimental worker](../src/Experimental/CoroutineWorker.php) runs each eli
 
 The process can run B’s SQL while A waits for HTTP. **Synchronous SQL still blocks the whole process.** If A’s response arrives during B’s query, A must wait for PHP to regain control.
 
-**How do you verify overlap?** Log the start and finish of each store request on the local server. In a separate SQLite test of the mixed job above, we used one PHP consumer, four slots and a fixture that waited 150 ms before returning a distinct status for each store. All four requests reached the server before it sent the first response. The worker acknowledged all four messages and each row received the correct result. This check is separate from the 12-job benchmark.
+**How do you verify overlap?** Log the start and finish of each store request on the local server. In a separate SQLite test of the mixed job above, we used one PHP consumer, four slots and four local fixture processes listening on ports 18771 through 18774, one per store. Each waited 150 ms before returning a distinct status for each store. All four requests reached the server before it sent the first response. The worker acknowledged all four messages and each row received the correct result. We also saw serial responses when retesting with one PHP development server port. Use separate ports to isolate the overlap check. This check is separate from the 12-job benchmark.
 
 ### Can I select individual HTTP calls?
 
@@ -92,6 +115,26 @@ The process can run B’s SQL while A waits for HTTP. **Synchronous SQL still bl
 
 > [!WARNING]
 > Never hold a transaction or row lock on a shared connection across an HTTP wait. If A sets a global tenant and yields, B can overwrite it. Local variables survive a suspension, but facades, singletons and static state remain shared. Review middleware and dependencies before opting in. Leave the job unmarked if you cannot isolate that state.
+
+### Counterexample: waiting for HTTP while holding a row lock
+
+Leave this job unmarked.
+
+```php
+DB::transaction(function () {
+    $store = DB::table('stores')->where('id', $this->id)->lockForUpdate()->first();
+    if (!$store) {
+        return;
+    }
+
+    $response = Http::timeout(3)
+        ->get('http://127.0.0.1:18771/status', ['store' => $store->id])
+        ->throw();
+    DB::table('stores')->where('id', $store->id)->update(['status' => $response->body()]);
+});
+```
+
+The transaction stays open while the request is suspended. Another job could reuse the connection. If the business rules allow it, read the record and its version, perform HTTP outside the transaction, then update only if the version still matches. On a conflict, reload and decide whether to retry. If the lock must span the request, keep the job serial.
 
 ## Choose the retry boundary
 
