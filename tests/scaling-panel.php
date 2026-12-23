@@ -77,6 +77,8 @@ foreach ([false, true] as $stale) {
     checkOrder(str_contains($html, '峰值 · 8 Pod') && str_contains($html, '105 → 14') !== $stale, 'cluster peak and stale state');
     checkOrder(substr_count($html, 'class="wl-target"') === ($stale ? 0 : 7), 'hide stale targets');
     checkOrder(substr_count($html, '--level:100%;--goal:13.33%') === ($stale ? 0 : 7), 'online versus target share');
+    checkOrder(preg_match_all('~<strong>15/15</strong>\s*</div>\s*</a>~', $html) === 7, 'counts inside water levels');
+    checkOrder(substr_count($html, 'class="wl-tank wl-unknown"><strong>—/') === 35, 'unknown counts inside water levels');
     checkOrder(substr_count($html, 'class="wl-tank wl-unknown"') === 35, 'unknown heartbeat');
     checkOrder(str_contains($html, '<span>1.9%') !== $stale, 'busy independent of online');
 }

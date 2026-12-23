@@ -5,14 +5,14 @@
 .wl-row>span:first-child{position:sticky;left:0;background:white;align-self:stretch;display:grid;align-content:center;text-align:left;z-index:1;overflow-wrap:anywhere}
 .wl-row small{display:block;color:var(--muted);margin-top:3px}
 .wl-row a{text-decoration:none;color:var(--violet);white-space:nowrap}
-.wl-node{display:flex;align-items:center;justify-content:center;gap:7px}
-.wl-node strong{font-size:13px;color:var(--ink)}
+.wl-node{display:flex;align-items:center;justify-content:center}
+.wl-tank strong{position:relative;font:600 13px/18px system-ui;font-variant-numeric:tabular-nums;color:#282445;background:rgba(255,255,255,.9);padding:1px 5px;border-radius:5px}
 .wl-node:hover .wl-tank,.wl-node:focus-visible .wl-tank{outline:2px solid #a69bf5}
-.wl-tank{height:46px;width:46%;max-width:100px;border-radius:7px;position:relative;overflow:hidden;background:repeating-linear-gradient(to top,#e6e5ef 0 1px,transparent 1px 25%),#f5f5fa}
+.wl-tank{height:46px;display:grid;place-items:center;width:100%;max-width:156px;border-radius:7px;position:relative;overflow:hidden;background:repeating-linear-gradient(to top,#e6e5ef 0 1px,transparent 1px 25%),#f5f5fa}
 .wl-water{position:absolute;bottom:0;left:0;width:100%;height:var(--level);background:linear-gradient(180deg,#8275ed,#594cca)}
 .wl-water svg{position:absolute;left:0;bottom:calc(100% - 3px);min-width:0;width:100%;height:6px;overflow:visible}
 .wl-target{position:absolute;left:0;right:0;bottom:clamp(1px,var(--goal),calc(100% - 3px));border-top:2px dashed #087f76;filter:drop-shadow(0 1px 0 white) drop-shadow(0 -1px 0 white)}
-.wl-unknown{color:#995318;background:repeating-linear-gradient(135deg,#fff5e9 0 7px,#fcead7 7px 9px);display:grid;place-items:center;font-size:12px}
+.wl-unknown strong{color:#995318}.wl-unknown{background:repeating-linear-gradient(135deg,#fff5e9 0 7px,#fcead7 7px 9px)}
 .wl-guide{display:flex;flex-wrap:wrap;color:var(--muted);font-size:12px;gap:8px 16px;margin-top:9px}
 .wl-guide span:before{content:"";display:inline-block;width:16px;border-top:3px solid #7366df;vertical-align:middle;margin-right:6px}
 .wl-guide span+span:before{border-top:2px dashed #087f76}
@@ -53,11 +53,11 @@
 @endif
 </div>
 @if ($share !== null)<div class="wl-target"></div>@endif
+<strong>{{ $count }}/{{ $hi }}</strong>
 </div>
 @else
-<div class="wl-tank wl-unknown">?</div>
+<div class="wl-tank wl-unknown"><strong>—/{{ $hi }}</strong></div>
 @endif
-<strong>{{ $count ?: '—' }}/{{ $hi }}</strong>
 </a>
 @endforeach
 <span>{{ $online }} → {{ $goal ?? '—' }}</span>
