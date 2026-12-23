@@ -15,7 +15,7 @@ Laravel Conductor 根据任务画像选择 Redis 队列，并在一个面板里�
 ![Conductor 将任务按画像或指定队列分发给多组消费者](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/dispatch.png)
 
 **快速开始**　[Why not Horizon?](#why-not-horizon) · [安装](#installation) · [投递任务](#dispatching) · [监控面板](#dashboard)<br>
-**工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered)<br>
+**工作原理**　[通用队列](#queues) · [任务画像](#profiles) · [有序任务](#ordered) · [协程如何提速](docs/coroutine-jobs.zh-CN.md)<br>
 **生产运维**　[集群扩缩容](#scaling) · [CPU 排查](#cpu) · [失败与重试](#failures) · [从 Horizon 迁移](#migration) · [路线图](ROADMAP.zh-CN.md)
 
 ---
@@ -92,7 +92,7 @@ Conductor 提供六条通用队列。前四条可由画像自动选择，所有�
 
 例如，要让告警不受报表积压影响，请为 `critical` 保留独立消费者。要限制大图处理的内存占用，可以减少每个 Pod 中消费 `high-memory` 的进程数。
 
-如果某个租户需要独占容量，或第三方服务限制了并发请求数，仍可使用 Laravel 原生投递方式保留专用队列，并单独配置容量或限流。仅要求同一业务对象按序更新时，可以使用[有序任务](#ordered)。
+如果某个租户需要独占容量，可以使用 Laravel 原生投递方式保留专用队列。仅要求同一业务对象按序更新时，可以使用[有序任务](#ordered)。
 
 <a id="installation"></a>
 
@@ -371,9 +371,13 @@ php artisan conductor:work
 
 #### 独立 Job 协程消费（仅限测试）
 
+A 等待 HTTP 响应时，同一个 PHP 进程可以发出 B、C、D 的请求。忽略本地开销，四次各 200 毫秒的等待可以从累计 800 毫秒缩短到约 200 毫秒。另一次[12 条任务的实测](docs/coroutine-jobs.zh-CN.md#实测速率)中，4 个槽位让吞吐量从 **7.3 条/秒提高到 19.2 条/秒**。
+
+![一个 PHP 进程内的四次 HTTP 等待可以重叠](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/coroutine-timeline.svg)
+
 如果每个 HTTP 请求需要独立重试，可以每次投递一个 Job，让适合并发的类实现 `Robin6750\LaravelConductor\CoroutineSafe`，保留原有同步 `handle()`。每条消息都有独立的 UUID、领取记录和重试次数。
 
-[实验消费者](docs/coroutine-jobs.md) 需要在独立的 Swoole 测试进程中显式开启。仅添加接口不会改变 `conductor:work` 的消费方式。测试前请检查中间件和依赖是否共享可变状态。
+[实验消费者](docs/coroutine-jobs.zh-CN.md) 需要在独立的 Swoole 测试进程中显式开启。仅添加接口不会改变 `conductor:work` 的消费方式。测试前请检查中间件和依赖是否共享可变状态。
 
 ### 模拟调整进程数
 

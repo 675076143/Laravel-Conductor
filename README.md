@@ -14,7 +14,7 @@ Laravel Conductor routes Redis jobs by runtime and memory use, coordinates order
 ![Job routing from dispatch to shared worker pools](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/screenshots/dispatch.png)
 
 **Get started** · [Why not Horizon?](#why-not-horizon) · [Installation](#installation) · [Dispatching](#dispatching) · [Dashboard](#dashboard)<br>
-**How it works** · [Shared queues](#queues) · [Job profiles](#profiles) · [Ordered jobs](#ordered)<br>
+**How it works** · [Shared queues](#queues) · [Job profiles](#profiles) · [Ordered jobs](#ordered) · [Coroutine throughput](docs/coroutine-jobs.md)<br>
 **Operations** · [Kubernetes](#scaling) · [CPU spikes](#cpu) · [Retries](#failures) · [Migration](#migration) · [Tests](#tests) · [Roadmap](ROADMAP.md)
 
 ## 💡 Introduction
@@ -314,6 +314,10 @@ Extend `Robin6750\LaravelConductor\CoroutineIoJob`. Return a list of closures cr
 This experimental executor uses the Swoole coroutine scheduler. Without Swoole, inside an existing coroutine or at concurrency one, operations run serially. Provide a serial fallback and independent coroutine-aware clients with timeouts. Avoid shared transactions, connections and request state. Blocking calls do not automatically become asynchronous. On failure the executor stops taking new operations, drains those in flight and rethrows. Laravel retries the whole job, so side effects must be idempotent. Ordinary Laravel jobs still run one at a time per process.
 
 #### Concurrent delivery of independent jobs (testing only)
+
+While A waits for an HTTP response, the same PHP process can start B, C and D. Four independent 200 ms waits can overlap in about 200 ms instead of adding up to 800 ms, ignoring local work. In a separate [12-job benchmark](docs/coroutine-jobs.md#measured-throughput), four slots raised throughput from **7.3 to 19.2 jobs/s**.
+
+![Overlapping HTTP waits in one PHP process](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/coroutine-timeline.svg)
 
 When each HTTP request needs its own retry policy, dispatch one job per request. Implement `Robin6750\LaravelConductor\CoroutineSafe` on each eligible job and keep its synchronous `handle()` method. Each message retains its own UUID, reservation and retry count.
 
