@@ -52,6 +52,8 @@
 @endif
 </div>
 </div>
+@include('conductor::queue-waterline')
+<details><summary>展开全部队列的进程分布</summary>
 <div class="cm-scroll" style="--pods:{{ count($nodes) }};--matrix:{{ 356+61*count($nodes) }}px" tabindex="0" aria-label="各队列在 Pod 上的进程分布">
 <div class="cm-row"><span>队列 / Pod</span>
 @foreach ($nodes as $node)
@@ -80,6 +82,7 @@
 <div class="cm-row"><span>在线进程合计</span>@foreach ($nodes as $node)<strong>{{ $node['workers'] }}</strong>@endforeach</div>
 </div>
 <div class="cm-key">每格为在线进程数，底条表示进程数占配置上限的比例。深紫表示达到上限，橙色表示缺少心跳。点击 Pod 查看内存。</div>
+</details>
 @if ($maximum !== null)
 <h3>近 {{ $peakWindow }} 分钟 Pod 需求峰值 · {{ $maximum }} Pod</h3>
 <small>{{ $bottleneck ?: '无占用' }} · 最近一次峰值 {{ date('H:i',$peakMinute*60) }} · {{ date('H:i',($peakMinute+$peakWindow)*60) }} 移出窗口。柱高表示采样时估算的需求，灰色表示缺少有效数据。</small>

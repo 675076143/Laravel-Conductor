@@ -64,7 +64,7 @@ for ($i = 1; $i <= 7; ++$i) {
         'workers' => 15, 'queues' => ['redis / smart-default' => 15],
     ];
 }
-$cluster['process_preview']['redis / smart-default'] = ['target' => 14, 'busy' => 2, 'reason' => '可回收 91 个'];
+$cluster['process_preview'] = ['redis / smart-default' => ['target' => 14, 'busy' => 2, 'reason' => '可回收 91 个']];
 $cluster['demand_trend'] = [100 => [8, 'smart-default'], 101 => null, 102 => [2, 'io']];
 $cluster['pools']['smart-worker'] = ['target' => 7, 'reason' => '暂缓缩容', 'hold_minute' => 102,
     'hold' => ['redis / smart-default' => ['ready' => 1]]];
@@ -75,4 +75,8 @@ foreach ([false, true] as $stale) {
     ])->render();
     checkOrder(substr_count($html, 'class="cm-cell full"') === 7 && substr_count($html, 'class="cm-cell lost"') === 35, 'cluster distribution');
     checkOrder(str_contains($html, '峰值 · 8 Pod') && str_contains($html, '105 → 14') !== $stale, 'cluster peak and stale state');
+    checkOrder(substr_count($html, 'class="wl-target"') === ($stale ? 0 : 7), 'hide stale targets');
+    checkOrder(substr_count($html, '--level:100%;--goal:13.33%') === ($stale ? 0 : 7), 'online versus target share');
+    checkOrder(substr_count($html, 'class="wl-tank wl-unknown"') === 35, 'unknown heartbeat');
+    checkOrder(str_contains($html, '估算忙碌率<strong>1.9%') !== $stale, 'busy independent of online');
 }
