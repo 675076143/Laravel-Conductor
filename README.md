@@ -57,7 +57,7 @@ Conductor 把这个选择放在投递时。它根据[任务画像](#profiles)将
 
 > **如何选择**<br>
 > 如果现有队列划分稳定，且希望由 Laravel 管理进程，继续使用 Horizon 即可。<br>
-> 如果你已经由 Kubernetes 管理副本，希望按画像分流或跨 Pod 保持同键顺序，可以考虑 Conductor。你需要自行管理 `queue:work` 进程和扩缩容控制器。
+> 如果你已经由 Kubernetes 管理副本，希望按画像分流或跨 Pod 保持同键顺序，可以考虑 Conductor。可以让 `conductor:work` 管理每个 Pod 内的消费者，副本数仍由 Kubernetes 控制。
 
 <a id="queues"></a>
 
@@ -319,9 +319,21 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 <a id="dashboard"></a>
 
+### 运行动态进程池
+
+在采集器和消费者上同时开启 `CONDUCTOR_ELASTIC=true`，启用面板采样，每分钟执行一次 `conductor:snapshot`。同一集群共享 Redis 缓存和队列前缀。每个 Pod 使用唯一的主机名和 `smart-worker` 容器名。先停用原有的六组消费者，再运行以下命令。
+
+```shell
+php artisan conductor:work
+```
+
+需要 Linux CLI、pcntl、proc_open、nice 和本地可写的 storage/framework。每个容器运行一个主进程。主进程根据 process_preview 的六组上下限启动独立的 Laravel 消费者。默认从 7 个进程起步，最多 24 个。每 3 秒最多新增两个进程。队列突发积压按同一份 Pod 名单分摊余数。快照过期、发布重叠或 Redis 不可用时保留已有目标，新容器从下限启动。CPU 达到配额的 85% 或内存达到 75% 时暂停额外扩容，内存达到 85% 时逐个退回下限。
+
+缩容和停止时向子进程发送 SIGTERM，由 Laravel 完成当前任务后退出。请按最长任务配置容器退出宽限期。固定容量回退可运行 `php artisan conductor:work --fixed`，仍会分批启动。若继续使用 Supervisor，只守护一个主进程，设置 `autorestart=true` 和足够长的 `stopwaitsecs`，避免同时再启动旧的消费者组。
+
 ### 模拟调整进程数
 
-在面板「进程调度模拟」中，可以查看每条通用队列的在线进程数、估算忙碌率和集群目标。以 3 个 Pod 为例，把 `redis / smart-default` 的 `process_preview` 范围设为 `[2, 15]`，表示每个 Pod 保留 2 到 15 个进程，整组目标在 6 到 45 之间。请按实际部署修改范围，设为 `[]` 可关闭模拟。
+默认关闭动态调度。在面板「进程调度模拟」中，可以查看每条通用队列的在线进程数、估算忙碌率和集群目标。以 3 个 Pod 为例，把 `redis / smart-default` 的 `process_preview` 范围设为 `[2, 15]`，表示每个 Pod 保留 2 到 15 个进程，整组目标在 6 到 45 之间。请按实际部署修改范围，设为 `[]` 可关闭模拟。
 
 每分钟采样一次。模拟按近 15 分钟入队速率、执行 P90 和 10 分钟消化积压的目标估算需求，同时为已领取任务预留容量。连续 3 分钟低负载后才显示可回收数量。心跳缺失、共享进程、采样中断或任务异常可能使建议暂停。Redis 已领取数只能近似反映忙碌进程，长任务可能超过心跳有效期。
 

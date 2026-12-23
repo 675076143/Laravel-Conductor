@@ -26,6 +26,7 @@ final class ConductorServiceProvider extends ServiceProvider
         if (!config('conductor.enabled')) {
             return;
         }
+        $this->commands([Console\Work::class]);
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'conductor');
         if (config('conductor.embedded')) {
             return;

@@ -17,7 +17,11 @@ final class QueueScaleDown
         }
         foreach ($smart as $connection => $queues) {
             foreach ($queues as $queue) {
-                $plans['smart-worker'][] = ['connection' => $connection, 'queue' => [$queue]];
+                $plan = ['connection' => $connection, 'queue' => [$queue]];
+                if (config('conductor.elastic_workers', false)) {
+                    $plan['maxProcesses'] = config('conductor.process_preview', [])["$connection / $queue"][1] ?? null;
+                }
+                $plans['smart-worker'][] = $plan;
             }
         }
         $cache = cache()->store('redis');

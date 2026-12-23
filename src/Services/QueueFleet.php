@@ -14,6 +14,33 @@ final class QueueFleet
         return config('conductor.panel_prefix').':fleet:' . config('conductor.scope');
     }
 
+    /** A long job cannot emit Looping. The parent still knows the live PID. */
+    public static function managed(array $running, array $exited): void
+    {
+        if (!config('conductor.panel_metrics')) {
+            return;
+        }
+        $pod = config('conductor.pod_name') ?: gethostname();
+        $container = config('conductor.container_name') ?: null;
+        $members = [];
+        foreach ([$exited, $running] as $group) {
+            foreach ($group as $pid => $queue) {
+                $members[] = json_encode([$pod, $container, $pid, 'redis', $queue], JSON_THROW_ON_ERROR);
+            }
+        }
+        Redis::connection(config('conductor.metrics_connection'))->eval(<<<'LUA'
+for i=3,#ARGV do
+    if i <= tonumber(ARGV[2])+2 then
+        redis.call('ZREM', KEYS[1], ARGV[i])
+    else
+        redis.call('ZADD', KEYS[1], ARGV[1], ARGV[i])
+    end
+end
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]-90)
+redis.call('EXPIRE', KEYS[1], 120)
+LUA, 1, self::key(), time(), count($exited), ...$members);
+    }
+
     /** Idle workers also emit Looping. Never return a value to the halting event dispatcher. */
     public static function heartbeat(Looping $event): void
     {
@@ -147,10 +174,12 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
             $extra = $processes = null;
             $workers = array_sum($counts);
             $max = $limits[$label][$role] ?? 0;
-            if ($role === 'smart-worker' && min($counts) === max($counts)) {
+            if ($role === 'smart-worker' && config('conductor.elastic_workers', false)) {
+                $max = config('conductor.process_preview', [])[$label][1] ?? 0;
+            } elseif ($role === 'smart-worker' && min($counts) === max($counts)) {
                 $max = min($counts);
             }
-            if ($max && !$unknown && count($limits[$label] ?? []) <= 1 && count($counts) === $pools[$role]['pods']
+            if ($max && !isset($shared[$label]) && !$unknown && count($limits[$label] ?? []) <= 1 && count($counts) === $pools[$role]['pods']
                 && max($counts) <= $max && $backlog !== null && empty($metrics['overflow'])
                 && ($stats['runtime_ms']['n'] ?? 0) >= 30 && $stats['runtime_ms'][90] > 0
                 && !$stats['failed'] && !$stats['released'] && !$row['expired_reserved_count']) {
