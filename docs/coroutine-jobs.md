@@ -17,7 +17,7 @@ With **four slots**, Swoole suspends A while its `curl_exec()` waits for the net
 
 Each API request still takes 200 ms. The gain comes from sending D about 600 ms earlier. Statements within each `handle()` still execute in order. Jobs can finish in a different order.
 
-### Measured throughput
+## Measured throughput
 
 The [integration test](../tests/coroutine-jobs.php) enqueues 12 messages before starting the timer. Each job makes four sequential requests to a local HTTP server that waits 30 ms per request. Both runs use one PHP consumer process.
 
@@ -34,20 +34,16 @@ Only native cURL waits yield here. PHP computation, synchronous PDO calls and Re
 
 Try one, two and four slots against the same backlog. Compare successful jobs per second, queue wait and end-to-end P99. Prefer the smaller setting when throughput levels off.
 
-## Choose the retry boundary
+## Why can a mixed job keep its existing handle() method?
 
-| Requirement | API | On failure |
-| --- | --- | --- |
-| Confirm and retry each store independently | One `CoroutineSafe` job per store | Only the failed message follows its retry policy |
-| Combine several requests into one result | Extend `CoroutineIoJob` | Laravel retries the whole job |
-| Preserve the order of updates to a record | `Conductor::dispatchOrdered()` | Ordered queue rules apply and the worker processes these jobs serially |
+**The worker can overlap HTTP waits with work from other jobs. It selects a transport hook, with no per-URL or per-line controls.** [CoroutineSafe](../src/CoroutineSafe.php) is an empty interface. It tells the consumer that this job may interleave with others. It never inspects or rewrites your PHP code.
 
-## Mark an eligible job
-
-Check the handler, middleware and dependencies for shared mutable state before adding the marker.
+Consider a job that reads a store, fetches its status through Laravel’s HTTP client, normalizes the response and writes it back. This example uses the local fixture below and assumes a `stores` table with `id` and `status` columns. Each message handles a different store. If your existing handler already looks like this, import and implement the marker to try it.
 
 ```php
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Robin6750\LaravelConductor\CoroutineSafe;
 
 class CheckStatus implements ShouldQueue, CoroutineSafe
@@ -58,16 +54,58 @@ class CheckStatus implements ShouldQueue, CoroutineSafe
 
     public function handle(): void
     {
-        // Existing synchronous HTTP code with explicit timeouts.
+        $store = DB::table('stores')->where('id', $this->id)->first();
+        if (!$store) {
+            return;
+        }
+
+        $response = Http::timeout(3)
+            ->get('http://127.0.0.1:18771/status', ['store' => $store->id])
+            ->throw();
+
+        $status = strtolower(trim($response->body()));
+        DB::table('stores')->where('id', $store->id)->update(['status' => $status]);
     }
 }
 ```
 
+### Where does the request pause?
+
+The [experimental worker](../src/Experimental/CoroutineWorker.php) runs each eligible delivery in its own coroutine. The scheduler enables only `SWOOLE_HOOK_NATIVE_CURL`. When Laravel’s HTTP client uses a supported native cURL call through Guzzle, Swoole can suspend the coroutine while it waits for the network. It preserves the call stack and local variables and lets another runnable coroutine proceed. When the response arrives, the original coroutine resumes at the suspended call and receives its own result. Your handler reads the return value as usual, without an explicit `await` or callback.
+
+| Step | Store A | Store B |
+| --- | --- | --- |
+| 1 | Read the database, send the HTTP request and yield | Ready to run |
+| 2 | Wait for the response | Read the database, send the HTTP request and yield |
+| 3 | Still waiting | Suppose B replies first. Normalize, write and acknowledge B |
+| 4 | Receive the response, normalize, write and acknowledge A | Done |
+
+The process can run B’s SQL while A waits for HTTP. **Synchronous SQL still blocks the whole process.** If A’s response arrives during B’s query, A must wait for PHP to regain control.
+
+**How do you verify overlap?** Log the start and finish of each store request on the local server. In a separate SQLite test of the mixed job above, we used one PHP consumer, four slots and a fixture that waited 150 ms before returning a distinct status for each store. All four requests reached the server before it sent the first response. The worker acknowledged all four messages and each row received the correct result. This check is separate from the 12-job benchmark.
+
+### Can I select individual HTTP calls?
+
+- **Across jobs.** More than one message must be runnable in the process. Compatible cURL calls inside SDKs and middleware can also yield. Verify the actual transport. The `Http::` facade alone does not guarantee overlap with a custom handler, PHP streams or another blocking client.
+- **Within one job.** Two consecutive calls to `get(A)` and `get(B)` still run in sequence. If they are independent and you need one combined result, explicitly list the operations in a [CoroutineIoJob](../src/CoroutineIoJob.php). For separate retries, dispatch two messages.
+- **Only one section may interleave.** Extract that section into an independent job or keep the original job serial. There is no per-request switch. Avoid changing runtime hooks while coroutines share a process.
+
+> [!WARNING]
+> Never hold a transaction or row lock on a shared connection across an HTTP wait. If A sets a global tenant and yields, B can overwrite it. Local variables survive a suspension, but facades, singletons and static state remain shared. Review middleware and dependencies before opting in. Leave the job unmarked if you cannot isolate that state.
+
+## Choose the retry boundary
+
+| Requirement | API | On failure |
+| --- | --- | --- |
+| Confirm and retry each store independently | One `CoroutineSafe` job per store | Only the failed message follows its retry policy |
+| Combine several requests into one result | Extend `CoroutineIoJob` | Laravel retries the whole job |
+| Preserve the order of updates to a record | `Conductor::dispatchOrdered()` | Ordered queue rules apply and the worker processes these jobs serially |
+
+## Run a single batch
+
 With `conductor.coroutine_jobs` enabled in the testing environment, Conductor routes marked jobs to `io` unless a queue was supplied. Run `Experimental\CoroutineWorker::runOnce(4)` on a dedicated nonblocking Redis queue to consume up to four messages. The test runner wires this up. Each message goes through Laravel's worker separately. Ordinary, ordered and encrypted messages run serially. No daemon or production activation is registered.
 
-### Run a single batch
-
-Use a fresh Laravel test application configured with a dedicated Redis database and `block_for` set to `null`. Keep other consumers off this test queue.
+Use the `CheckStatus` job defined above in a fresh Laravel test application configured with a dedicated Redis database and `block_for` set to `null`. Keep other consumers off this test queue.
 
 ```php
 use Robin6750\LaravelConductor\Conductor;

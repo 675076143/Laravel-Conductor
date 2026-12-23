@@ -16,7 +16,7 @@
 
 每家店的接口仍然耗时 200 毫秒。D 提前了约 600 毫秒发出请求，这才是整批更快的原因。每个 `handle()` 内的执行顺序保持不变，不同任务的完成顺序可能变化。
 
-### 实测速率
+## 实测速率
 
 [集成测试](../tests/coroutine-jobs.php) 先将 12 条独立消息全部入队，再对消费过程计时。每条消息依次请求本地 HTTP 服务 4 次，服务端每次等待 30 毫秒。两组都只用一个 PHP 消费进程。
 
@@ -33,20 +33,16 @@
 
 用相同的待消费任务分别测试 1、2、4 个槽位。比较每秒成功任务数、队列等待时间和端到端 P99。成功吞吐量停止增长时，优先选择更小的并发数。
 
-## 如何选择并发方式？
+## 为什么复杂 Job 不改 handle() 也能提速？
 
-| 业务需求 | 实现 | 失败后的行为 |
-| --- | --- | --- |
-| 每家店独立确认、独立重试 | 每家店投递一个实现 `CoroutineSafe` 的 Job | 仅失败消息按重试策略处理 |
-| 同一任务内多个请求需要汇总结果 | 继承 `CoroutineIoJob` | Laravel 重试整个 Job |
-| 同一个业务对象必须按入队顺序执行 | `Conductor::dispatchOrdered()` | 保留有序队列规则，不进入协程并发 |
+**可以让 HTTP 等待和其他任务的工作重叠。当前能控制到传输方式，不能按 URL 或代码行选择。** [CoroutineSafe](../src/CoroutineSafe.php) 是一个空接口。它告诉消费者这个 Job 允许和其他 Job 交错执行。它不会分析或改写 PHP 代码。
 
-## 运行一批任务
-
-给现有 Job 增加标记接口。请先检查 `handle()`、中间件和所有依赖，确认任务挂起时没有共享的可变状态。
+假设一个 Job 先查店铺，再通过 Laravel HTTP 客户端查询状态，最后整理结果并写回数据库。示例使用下文的本地模拟服务，假设 `stores` 表包含 `id` 和 `status` 两列，每条消息处理不同的店铺。如果已有这样的 `handle()`，只需导入并实现接口就能参加实验。
 
 ```php
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Robin6750\LaravelConductor\CoroutineSafe;
 
 class CheckStatus implements ShouldQueue, CoroutineSafe
@@ -57,10 +53,56 @@ class CheckStatus implements ShouldQueue, CoroutineSafe
 
     public function handle(): void
     {
-        // 保留现有同步 HTTP 调用，并显式设置超时。
+        $store = DB::table('stores')->where('id', $this->id)->first();
+        if (!$store) {
+            return;
+        }
+
+        $response = Http::timeout(3)
+            ->get('http://127.0.0.1:18771/status', ['store' => $store->id])
+            ->throw();
+
+        $status = strtolower(trim($response->body()));
+        DB::table('stores')->where('id', $store->id)->update(['status' => $status]);
     }
 }
 ```
+
+### 一次请求在哪里暂停？
+
+[实验消费者](../src/Experimental/CoroutineWorker.php) 为每条符合条件的消息创建一个协程，整个 Job 都在该协程中执行。调度器只开启 `SWOOLE_HOOK_NATIVE_CURL`。当 `Http::get()` 经 Guzzle 使用受支持的原生 cURL 调用时，Swoole 可以在等待网络的地方保存当前协程的调用栈和局部变量，先执行其他就绪协程。响应到达后，原协程从暂停处继续，拿到自己的响应。业务代码仍按同步方式读取返回值，无需写 `await` 或回调。
+
+| 执行阶段 | 店铺 A | 店铺 B |
+| --- | --- | --- |
+| 1 | 同步查库，发出 HTTP 请求并挂起 | 等待执行 |
+| 2 | 等待响应 | 同步查库，发出 HTTP 请求并挂起 |
+| 3 | 继续等待 | 假设 B 先收到响应，整理结果、写库并确认消息 |
+| 4 | 收到响应，整理结果、写库并确认消息 | 已完成 |
+
+这解释了为什么任务里有 SQL 也可能提速。A 等响应时，进程可以执行 B 的 SQL。**同步 SQL 本身仍会阻塞整个进程**。如果 B 的 SQL 正在执行，即使 A 的响应已经到达，A 也要等 PHP 能继续调度。
+
+**如何验证实际发生了重叠？** 给本地模拟服务记录每个店铺请求的开始和结束时间。在一次单进程、4 槽位的 SQLite 测试中，模拟服务每次等待 150 毫秒，返回对应店铺的状态。第一条响应发出前，服务端已收到全部 4 条请求。4 条消息分别确认，4 行数据都写入了对应的结果。这项测试验证的是上面的混合任务示例，与前面的 12 条任务吞吐量测试分开进行。
+
+### 能否只并发指定的 HTTP 调用？
+
+- **跨 Job 重叠等待**　同一进程里要有多条可运行的消息。封装在 SDK 或中间件里的兼容 cURL 调用也可能挂起。自定义传输、PHP 流或其他阻塞客户端不能仅凭 `Http::` 这个调用形式判断，需用真实客户端验证。
+- **同一个 Job 的两个请求**　先调用 `get(A)` 再调用 `get(B)`，B 仍要等 A 返回。若两者独立且需要一起汇总，使用 [CoroutineIoJob](../src/CoroutineIoJob.php) 显式列出并发操作。若必须单独重试，分成两条消息。
+- **只允许某一段交错执行**　将这段工作拆成独立的 Job，或保持原 Job 串行。当前没有为单个请求设置开关的 API。不要在多个协程共享的进程中临时切换 Hook。
+
+> [!WARNING]
+> 不要在共享数据库连接上跨 HTTP 等待持有事务或行锁。若 A 设置了全局租户后挂起，B 可能改写它。局部变量能恢复，Facade、单例和静态状态仍然共享。请检查中间件和依赖，无法隔离时不要添加标记。
+
+## 如何选择并发方式？
+
+| 业务需求 | 实现 | 失败后的行为 |
+| --- | --- | --- |
+| 每家店独立确认、独立重试 | 每家店投递一个实现 `CoroutineSafe` 的 Job | 仅失败消息按重试策略处理 |
+| 同一任务内多个请求需要汇总结果 | 继承 `CoroutineIoJob` | Laravel 重试整个 Job |
+| 同一个业务对象必须按入队顺序执行 | `Conductor::dispatchOrdered()` | 保留有序队列规则，不进入协程并发 |
+
+## 运行一批任务
+
+下方使用前面的 `CheckStatus` 示例。
 
 在独立的 Laravel 测试进程中配置专用 Redis，设置 `block_for` 为 `null`。确保没有其他消费者读取这个测试队列。
 

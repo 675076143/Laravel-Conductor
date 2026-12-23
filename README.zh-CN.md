@@ -371,6 +371,8 @@ php artisan conductor:work
 
 #### 独立 Job 协程消费（仅限测试）
 
+[复杂 Job 为什么可以保留原有 `handle()`？](docs/coroutine-jobs.zh-CN.md#为什么复杂-job-不改-handle-也能提速) 查看查库、HTTP 请求和写回数据库如何在两个任务间交错执行。
+
 A 等待 HTTP 响应时，同一个 PHP 进程可以发出 B、C、D 的请求。忽略本地开销，四次各 200 毫秒的等待可以从累计 800 毫秒缩短到约 200 毫秒。另一次[12 条任务的实测](docs/coroutine-jobs.zh-CN.md#实测速率)中，4 个槽位让吞吐量从 **7.3 条/秒提高到 19.2 条/秒**。
 
 ![一个 PHP 进程内的四次 HTTP 等待可以重叠](https://raw.githubusercontent.com/675076143/Laravel-Conductor/main/docs/coroutine-timeline.svg)
