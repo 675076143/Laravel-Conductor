@@ -79,6 +79,20 @@ LUA, 1, $resource, "$pod/$container", json_encode(['time' => $now] + $sample, JS
         } catch (\Throwable) {
             // Missing resource counters must not suppress the heartbeat inventory.
         }
+        try {
+            $key = self::key().':process-preview:v1';
+            $cache = cache()->store('redis');
+            $preview = QueueProcessPreview::sample(
+                QueuePodRecommendations::guardRollout($report), $rows, $metrics,
+                config('conductor.process_preview', []), $cache->get($key, []), intdiv(time(), 60)
+            );
+            if ($preview) {
+                $cache->put($key, $preview, 150);
+                $report['process_preview'] = $preview;
+            }
+        } catch (\Throwable) {
+            // Simulation must never interrupt fleet or HPA sampling.
+        }
         return $report;
     }
 
