@@ -73,10 +73,10 @@ foreach ([false, true] as $stale) {
         'snapshot' => $snapshot, 'minutes' => 15, 'fleet' => $cluster, 'stale' => $stale,
         'display' => static fn ($label) => substr($label, 8), 'targets' => ['smart-worker' => ['target' => 7]],
     ])->render();
-    checkOrder(substr_count($html, 'class="cm-cell full"') === 7 && substr_count($html, 'class="cm-cell lost"') === 35, 'cluster distribution');
+    checkOrder(substr_count($html, 'class="wl-node"') === 42 && !str_contains($html, ' hidden'), 'all six queues and seven pods visible');
     checkOrder(str_contains($html, '峰值 · 8 Pod') && str_contains($html, '105 → 14') !== $stale, 'cluster peak and stale state');
     checkOrder(substr_count($html, 'class="wl-target"') === ($stale ? 0 : 7), 'hide stale targets');
     checkOrder(substr_count($html, '--level:100%;--goal:13.33%') === ($stale ? 0 : 7), 'online versus target share');
     checkOrder(substr_count($html, 'class="wl-tank wl-unknown"') === 35, 'unknown heartbeat');
-    checkOrder(str_contains($html, '估算忙碌率<strong>1.9%') !== $stale, 'busy independent of online');
+    checkOrder(str_contains($html, '<span>1.9%') !== $stale, 'busy independent of online');
 }
