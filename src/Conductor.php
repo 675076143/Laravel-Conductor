@@ -58,6 +58,13 @@ final class Conductor
         return dispatch($job);
     }
 
+    public static function prefersIo(object $job): bool
+    {
+        return $job instanceof CoroutineIoJob
+            || ($job instanceof CoroutineSafe && config('conductor.coroutine_jobs', false)
+                && app()->environment('testing'));
+    }
+
     public static function prepareWrappedJob(object $job): string
     {
         return self::prepareJob($job, null);
@@ -78,7 +85,10 @@ final class Conductor
             throw new \LogicException('Enable Conductor on producers and workers before dispatching.');
         }
         $automatic = $queue === null;
-        $queue ??= $job instanceof CoroutineIoJob ? 'io' : QueueDecider::pickQueue(ProfileJob::identifier($job));
+        if ($automatic && self::prefersIo($job)) {
+            $queue = 'io';
+        }
+        $queue ??= QueueDecider::pickQueue(ProfileJob::identifier($job));
         if (!in_array($queue, self::SMART_QUEUES, true)) {
             throw new \InvalidArgumentException('Unknown Conductor queue');
         }

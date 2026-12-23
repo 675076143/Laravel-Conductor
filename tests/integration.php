@@ -29,6 +29,9 @@ if (!$socket || !is_file(dirname($socket).'/isolated-test')) {
     throw new RuntimeException('Set CONDUCTOR_TEST_SOCKET to an isolated Redis socket with a sibling isolated-test marker.');
 }
 $prefix = 'test:'.bin2hex(random_bytes(8)).':';
+if (in_array('--crash-child', $argv, true) && preg_match('/^test:[a-f0-9]{16}:$/D', getenv('TEST_QUEUE_PREFIX'))) {
+    $prefix = getenv('TEST_QUEUE_PREFIX');
+}
 $legacy = in_array('--legacy-storage', $argv, true);
 $settings = $legacy ? [
     'ordered_prefix' => 'smart_ordered', 'profile_table' => 'job_profiles',
@@ -91,6 +94,10 @@ function take($q, $name, $queue = 'io') {
     $job = $q->pop($queue);
     checkOrder($job && unserialize($job->payload()['data']['command'])->name === $name, $name);
     return $job;
+}
+if (in_array('--coroutine-jobs', $argv, true)) {
+    require __DIR__.'/coroutine-jobs.php';
+    exit(0);
 }
 foreach (['a','b','c','order1','order2','d','e','f','order3','g'] as $name) {
     $command = new ExampleTask($name);

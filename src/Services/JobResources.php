@@ -24,6 +24,10 @@ final class JobResources
     public static function start(): ?array
     {
         try {
+            // Concurrent jobs share process counters, so per-job attribution would be misleading.
+            if (extension_loaded('swoole') && \Swoole\Coroutine::getCid() >= 0) {
+                return null;
+            }
             if (config('conductor.resource_profiles', false) && ($cpu = self::cpu()) !== null) {
                 return [hrtime(true), $cpu, memory_get_usage()];
             }

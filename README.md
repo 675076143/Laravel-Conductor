@@ -313,6 +313,12 @@ Extend `Robin6750\LaravelConductor\CoroutineIoJob`. Return a list of closures cr
 
 This experimental executor uses the Swoole coroutine scheduler. Without Swoole, inside an existing coroutine or at concurrency one, operations run serially. Provide a serial fallback and independent coroutine-aware clients with timeouts. Avoid shared transactions, connections and request state. Blocking calls do not automatically become asynchronous. On failure the executor stops taking new operations, drains those in flight and rethrows. Laravel retries the whole job, so side effects must be idempotent. Ordinary Laravel jobs still run one at a time per process.
 
+#### Concurrent delivery of independent jobs (testing only)
+
+When each HTTP request needs its own retry policy, dispatch one job per request. Implement `Robin6750\LaravelConductor\CoroutineSafe` on each eligible job and keep its synchronous `handle()` method. Each message retains its own UUID, reservation and retry count.
+
+The [experimental worker](docs/coroutine-jobs.md) requires an isolated testing process with Swoole and an explicit opt-in. The marker does not enable concurrent delivery in `conductor:work`. Check every middleware and dependency for shared state before testing.
+
 ### Preview process changes
 
 Elastic scheduling is off by default. With three pods, a `redis / smart-default` range of `[2, 15]` gives a cluster range of 6–45. Adjust `process_preview` to reflect your deployment. Set it to `[]` to disable simulation when running without the elastic manager.
