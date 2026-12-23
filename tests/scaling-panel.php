@@ -55,3 +55,24 @@ foreach (['rollout', 'recovery', 'floor'] as $scenario) {
     }
 }
 config(['conductor.retired_queues' => $old]);
+
+$cluster = $snapshot['fleet'];
+$cluster['instances'] = [];
+for ($i = 1; $i <= 7; ++$i) {
+    $cluster['instances'][] = [
+        'pod' => 'smart-worker-demo-0000'.$i, 'role' => 'smart-worker', 'container' => 'smart-worker',
+        'workers' => 15, 'queues' => ['redis / smart-default' => 15],
+    ];
+}
+$cluster['process_preview']['redis / smart-default'] = ['target' => 14, 'busy' => 2, 'reason' => '可回收 91 个'];
+$cluster['demand_trend'] = [100 => [8, 'smart-default'], 101 => null, 102 => [2, 'io']];
+$cluster['pools']['smart-worker'] = ['target' => 7, 'reason' => '暂缓缩容', 'hold_minute' => 102,
+    'hold' => ['redis / smart-default' => ['ready' => 1]]];
+foreach ([false, true] as $stale) {
+    $html = view('conductor::queue-cluster', [
+        'snapshot' => $snapshot, 'minutes' => 15, 'fleet' => $cluster, 'stale' => $stale,
+        'display' => static fn ($label) => substr($label, 8), 'targets' => ['smart-worker' => ['target' => 7]],
+    ])->render();
+    checkOrder(substr_count($html, 'class="cm-cell full"') === 7 && substr_count($html, 'class="cm-cell lost"') === 35, 'cluster distribution');
+    checkOrder(str_contains($html, '峰值 · 8 Pod') && str_contains($html, '105 → 14') !== $stale, 'cluster peak and stale state');
+}

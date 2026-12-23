@@ -34,6 +34,16 @@ final class QueueScaleDown
                 $sample['block'] = '容器身份不完整';
             }
             $pool += $this->recommend($pool, $sample, $history, $minute);
+            // Expose demand even when a recent hold short-circuited the recommendation.
+            if ($role === 'smart-worker') {
+                $trend = [];
+                for ($t = $minute - self::WINDOW + 1; $t <= $minute; ++$t) {
+                    $point = $history[$t % self::WINDOW] ?? [];
+                    $trend[$t] = ($point['minute'] ?? null) === $t && empty($point['block'])
+                        ? [$point['need'], $point['peak'] ?? ''] : null;
+                }
+                $fleet['demand_trend'] = $trend;
+            }
             $cache->put($historyKey, $history, 7200);
         }
     }

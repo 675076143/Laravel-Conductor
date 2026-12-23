@@ -391,6 +391,7 @@ summary{cursor:pointer;color:var(--violet);margin:12px 0}
 <details><summary>如何判断空闲？</summary>
 <p>最近 15 个完整分钟无入队、开始、完成、失败或回队事件，且当前没有待消费、延迟、已领取、顺序等待或失败阻塞的任务。连续时长从首次满足条件的采样开始，采样中断重新计时。</p>
 <p>连续空闲满 24 小时，且同组所有 Pod 的独占监听数一致并稳定 60 分钟，按每个 Pod 保留 1 个进程估算。共享监听和跨组队列不计入可减数量。只提供配置评估，不自动回收。</p></details>
+@include('conductor::queue-cluster')
 <h2>消费者与容器 <small>最近 90 秒内有轮询心跳</small></h2>
 @if (empty($fleet['instances']))
 <p>暂无消费者心跳。请核对采集开关和 Worker 版本。</p>

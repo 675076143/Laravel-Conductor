@@ -37,13 +37,14 @@ body.q-layout{padding-left:0}
     const groups = [
         ['overview', '运行总览', ['summary','redis']],
         ['analysis', '任务分析', ['latency','events']],
-        ['resources', '资源与扩缩容', ['workers','memory','capacity','idle']]
+        ['resources', '资源与扩缩容', ['cluster','workers','memory','capacity','idle']]
     ];
     const sections = [
         ['summary','消费概览','吞吐与扩缩容建议'],
         ['latency','端到端 P99','慢任务 P99'],
         ['memory','任务内存','内存分析'],
         ['idle','空闲队列','空闲资源'],
+        ['cluster','集群调度','集群调度'],
         ['workers','消费者与容器','消费者与容器'],
         ['capacity','按队列估算','容量估算'],
         ['events','队列事件','队列与 Job'],
