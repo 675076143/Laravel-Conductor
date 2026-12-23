@@ -61,8 +61,7 @@ final class Conductor
     public static function prefersIo(object $job): bool
     {
         return $job instanceof CoroutineIoJob
-            || ($job instanceof CoroutineSafe && config('conductor.coroutine_jobs', false)
-                && app()->environment('testing'));
+            || ($job instanceof CoroutineSafe && config('conductor.coroutine_jobs', false));
     }
 
     public static function prepareWrappedJob(object $job): string

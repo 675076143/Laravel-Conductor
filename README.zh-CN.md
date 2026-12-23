@@ -369,7 +369,7 @@ php artisan conductor:work
 
 该实验模式使用 Swoole 协程调度器，未安装扩展、已在协程内或并发数为 1 时串行执行。每个操作都要支持串行回退，并使用独立、带超时、可协程让出的客户端。不要共享事务、连接或请求状态。不会自动把阻塞调用转换为异步。任意操作失败后停止领取新操作，等待已启动操作结束并抛出异常。Laravel 重试整个任务，所有副作用必须幂等。普通 Laravel 任务仍然逐条执行。
 
-#### 独立 Job 协程消费（仅限测试）
+#### 独立 Job 协程消费
 
 [复杂 Job 为什么可以保留原有 `handle()`？](docs/coroutine-jobs.zh-CN.md#为什么复杂-job-不改-handle-也能提速) 查看查库、HTTP 请求和写回数据库如何在两个任务间交错执行。
 
@@ -379,7 +379,7 @@ A 等待 HTTP 响应时，同一个 PHP 进程可以发出 B、C、D 的请求�
 
 如果每个 HTTP 请求需要独立重试，可以每次投递一个 Job，让适合并发的类实现 `Robin6750\LaravelConductor\CoroutineSafe`，保留原有同步 `handle()`。每条消息都有独立的 UUID、领取记录和重试次数。
 
-[实验消费者](docs/coroutine-jobs.zh-CN.md) 需要在独立的 Swoole 测试进程中显式开启。仅添加接口不会改变 `conductor:work` 的消费方式。测试前请检查中间件和依赖是否共享可变状态。
+启用 Conductor 后，[常驻消费者](docs/coroutine-jobs.zh-CN.md) 默认允许每个 `io` 进程同时执行最多 4 条同类标记任务。用 `CONDUCTOR_COROUTINE_SLOTS` 调整上限。使用 `Robin6750\LaravelConductor\Services\QueueSmartDispatch` 可统一处理画像路由、链式投递、批量投递和错峰派发。
 
 ### 模拟调整进程数
 

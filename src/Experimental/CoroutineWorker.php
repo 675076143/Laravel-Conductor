@@ -65,12 +65,17 @@ final class CoroutineWorker
             }
         };
         if ($eligible) {
+            $flags = \Swoole\Runtime::getHookFlags();
             $scheduler = new Scheduler();
             $scheduler->set(['hook_flags' => SWOOLE_HOOK_NATIVE_CURL]);
             foreach ($eligible as $job) {
                 $scheduler->add($process, $job);
             }
-            $scheduler->start();
+            try {
+                $scheduler->start();
+            } finally {
+                \Swoole\Runtime::setHookFlags($flags);
+            }
         }
         if ($serial) {
             $process($serial);

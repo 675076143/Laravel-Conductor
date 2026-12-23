@@ -3,7 +3,7 @@
 **English** · [简体中文](coroutine-jobs.zh-CN.md)
 
 > [!IMPORTANT]
-> This experiment is off by default. Use a package revision that includes `CoroutineSafe` in an isolated testing process. The production `conductor:work` command does not start this worker.
+> With Conductor enabled, independent jobs marked `CoroutineSafe` opt into concurrent delivery by default. Audit dependencies and middleware for shared mutable state first.
 
 ## Why can one process drain the queue faster?
 
@@ -48,6 +48,8 @@ use Robin6750\LaravelConductor\CoroutineSafe;
 
 class CheckStatus implements ShouldQueue, CoroutineSafe
 {
+    public int $timeout = 30;
+
     use \Illuminate\Bus\Queueable;
 
     public function __construct(public int $id) {}
@@ -144,9 +146,17 @@ The transaction stays open while the request is suspended. Another job could reu
 | Combine several requests into one result | Extend `CoroutineIoJob` | Laravel retries the whole job |
 | Preserve the order of updates to a record | `Conductor::dispatchOrdered()` | Ordered queue rules apply and the worker processes these jobs serially |
 
-## Run a single batch
+## Continuous delivery and concurrency
 
-With `conductor.coroutine_jobs` enabled in the testing environment, Conductor routes marked jobs to `io` unless a queue was supplied. Run `Experimental\CoroutineWorker::runOnce(4)` on a dedicated nonblocking Redis queue to consume up to four messages. The test runner wires this up. Each message goes through Laravel's worker separately. Ordinary, ordered and encrypted messages run serially. No daemon or production activation is registered.
+Run `conductor:work` or `php artisan queue:work redis --queue=io`. Automatic routing sends marked jobs to `io`. Explicit destinations take precedence. Use the Conductor Redis connector, Swoole native cURL hooks and pcntl. Laravel processes jobs serially when the runtime lacks these capabilities. To roll back, set `CONDUCTOR_COROUTINE_JOBS=false`, refresh configuration and restart workers.
+
+`CONDUCTOR_COROUTINE_SLOTS` caps each process at 4 jobs by default (1–32). With `CONDUCTOR_RESOURCE_BUDGET=true`, each batch uses WorkerBudget. It measures headroom below 85% of CPU quota and 75% of the memory limit. Each reserve unit defaults to 0.1 cores and 128 MiB. Two available units allow the full cap, one halves it and zero forces serial delivery. A missing sample for a known limit forces serial execution. Unbounded dimensions impose no constraint. Processes share headroom, so this is a per-process estimate.
+
+[IoWorker](../src/Queue/IoWorker.php) reserves consecutive plaintext deliveries of the same class with the same explicit timeout (1–120 seconds). It stops at a different or ordered message without waiting to fill the batch. Each delivery has its own acknowledgement and retry. A process timeout interrupts all remaining jobs. Unacknowledged messages become eligible again when their 180-second reservations expire. Make external writes idempotent. At a fixed process count, compare successful throughput, P99, retries and memory at 1, 2, 4 and 8 slots. Choose the smallest cap that meets your target.
+
+## Run a single batch in isolation
+
+With `conductor.coroutine_jobs` enabled in the testing environment, Conductor routes marked jobs to `io` unless a queue was supplied. Run `Experimental\CoroutineWorker::runOnce(4)` on a dedicated nonblocking Redis queue to consume up to four messages. The test runner wires this up. Each message goes through Laravel's worker separately. Ordinary, ordered and encrypted messages run serially.
 
 Use the `CheckStatus` job defined above in a fresh Laravel test application configured with a dedicated Redis database and `block_for` set to `null`. Keep other consumers off this test queue.
 

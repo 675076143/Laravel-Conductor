@@ -6,10 +6,13 @@ use Robin6750\LaravelConductor\Models\JobProfile;
 use Illuminate\Events\CallQueuedListener;
 use Illuminate\Notifications\SendQueuedNotifications;
 
-final class ProfileJob
+class ProfileJob
 {
     public static function identifier(object $job): string
     {
+        if (!empty($job->customProfileIdentifier)) {
+            return $job->customProfileIdentifier;
+        }
         return match (true) {
             $job instanceof CallQueuedListener => $job->class,
             $job instanceof SendQueuedNotifications => $job->displayName(),
@@ -36,6 +39,7 @@ final class ProfileJob
                     $peak = memory_get_peak_usage(true);
                     $name = self::identifier($job);
                     Services\JobResources::finish($resources, $name);
+                    $this->completed($job, $duration, $success && !($message && $message->hasFailed()));
                     JobProfile::recordSample($name, $duration,
                         $peak, $success && !($message && $message->hasFailed()));
                 }
@@ -47,5 +51,9 @@ final class ProfileJob
                 }
             }
         }
+    }
+
+    protected function completed(object $job, float $duration, bool $success): void
+    {
     }
 }

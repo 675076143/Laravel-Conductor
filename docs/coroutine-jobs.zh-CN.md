@@ -3,7 +3,7 @@
 [English](coroutine-jobs.md) · **简体中文**
 
 > [!IMPORTANT]
-> 仅供隔离测试，默认关闭。需要包含 `CoroutineSafe` 的 Conductor 版本。生产环境的 `conductor:work` 不会启动实验消费者。
+> 启用 Conductor 后，标记为 `CoroutineSafe` 的独立任务默认参与协程消费。先检查依赖和中间件是否共享可变状态。
 
 ## 为什么一个进程能更快清空队列？
 
@@ -37,7 +37,7 @@
 
 **可以让 HTTP 等待和其他任务的工作重叠。当前能控制到传输方式，不能按 URL 或代码行选择。** [CoroutineSafe](../src/CoroutineSafe.php) 是一个空接口。它告诉消费者这个 Job 允许和其他 Job 交错执行。它不会分析或改写 PHP 代码。
 
-假设一个 Job 先查店铺，再通过 Laravel HTTP 客户端查询状态，最后整理结果并写回数据库。示例使用下文的本地模拟服务，假设 `stores` 表包含 `id` 和 `status` 两列，每条消息处理不同的店铺。如果已有这样的 `handle()`，只需导入并实现接口就能参加实验。
+假设一个 Job 先查店铺，再通过 Laravel HTTP 客户端查询状态，最后整理结果并写回数据库。示例使用下文的本地模拟服务，假设 `stores` 表包含 `id` 和 `status` 两列，每条消息处理不同的店铺。如果已有这样的 `handle()`，只需导入并实现接口即可参与调度。
 
 ```php
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -47,6 +47,8 @@ use Robin6750\LaravelConductor\CoroutineSafe;
 
 class CheckStatus implements ShouldQueue, CoroutineSafe
 {
+    public int $timeout = 30;
+
     use \Illuminate\Bus\Queueable;
 
     public function __construct(public int $id) {}
@@ -143,7 +145,15 @@ DB::transaction(function () {
 | 同一任务内多个请求需要汇总结果 | 继承 `CoroutineIoJob` | Laravel 重试整个 Job |
 | 同一个业务对象必须按入队顺序执行 | `Conductor::dispatchOrdered()` | 保留有序队列规则，不进入协程并发 |
 
-## 运行一批任务
+## 常驻消费与并发数
+
+使用 `conductor:work` 或 `php artisan queue:work redis --queue=io`。自动路由优先将标记任务投到 `io`，显式队列优先。使用 Conductor 的 Redis 连接器、Swoole 原生 cURL Hook 和 pcntl。缺少运行条件时由 Laravel 串行消费。设置 `CONDUCTOR_COROUTINE_JOBS=false` 并刷新配置、重启常驻进程可回退。
+
+`CONDUCTOR_COROUTINE_SLOTS` 是单个进程的上限，默认 4，范围 1–32。开启 `CONDUCTOR_RESOURCE_BUDGET=true` 后，每批沿用 WorkerBudget 的 CPU 和内存预算。默认按 CPU 配额的 85%、内存上限的 75% 计算余量，每份预留 0.1 核和 128 MiB。两份及以上使用完整上限，一份减半，零份串行。已有配额但缺少用量样本时串行，无配额的维度不参与限制。多个进程会共享容器余量，这不是全局硬限额。
+
+[IoWorker](../src/Queue/IoWorker.php) 只领取队首连续同类、相同显式超时（1–120 秒）的普通明文消息。遇到其他类型或有序任务立即停止配对，不等待凑批。每条消息独立确认、回队和重试。进程硬超时会终止同批仍在执行的任务，未确认消息在 180 秒预留期满后可重领。外部写入必须幂等。先从 4 开始，固定进程数，对比 1、2、4、8 下的成功吞吐、P99、重试和内存，再选择满足目标的最小值。
+
+## 隔离测试单批任务
 
 下方使用前面的 `CheckStatus` 示例。
 
@@ -163,7 +173,7 @@ $consumer = new CoroutineWorker(app('queue')->connection('redis'), app('queue.wo
 $processed = $consumer->runOnce(4);
 ```
 
-1. **路由**　只有在 `testing` 环境且开关开启时，自动路由才会把标记任务送入 `io`。显式指定队列时尊重调用方的选择。
+1. **路由**　开关开启时，自动路由才会把标记任务送入 `io`。显式指定队列时尊重调用方的选择。
 2. **领取**　[实验消费者](../src/Experimental/CoroutineWorker.php) 逐条从 Redis 领取消息。`runOnce(4)` 本次最多领取 4 条，参数范围为 1 到 32。遇到第一条不符合条件的消息就停止领取，等已启动的协程结束，再串行处理该消息。
 3. **执行**　每条消息单独调用 Laravel 的 `Worker::process()`，保留 UUID、领取和重试记录。若 B 失败，已确认的 A、C、D 不随 B 重试。进程在外部写入完成后、确认消息前崩溃，任务仍可能再次执行，因此写操作需要幂等。
 4. **返回**　返回值是尝试处理的消息数，包含失败的尝试。下一批需要再次调用 `runOnce()`。`CONDUCTOR_IO_CONCURRENCY` 控制的是 `CoroutineIoJob` 内的并发操作。

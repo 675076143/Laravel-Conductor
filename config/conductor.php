@@ -42,7 +42,10 @@ return [
     'shrink_grace_seconds' => 30,
     'isolate_high_memory' => env('CONDUCTOR_ISOLATE_HIGH_MEMORY', false),
     'io_concurrency' => (int) env('CONDUCTOR_IO_CONCURRENCY', 1),
-    'coroutine_jobs' => false, // Isolated trials only. No effect on existing pools.
+    'coroutine_jobs' => env('CONDUCTOR_COROUTINE_JOBS', true),
+    'coroutine_slots' => (int) env('CONDUCTOR_COROUTINE_SLOTS', 4),
+    'dispatch_middleware' => null,
+    'head_prefix' => 'conductor:observe:v2:head:',
     'memory_details' => env('CONDUCTOR_MEMORY_DETAILS', false),
     'recycle_mb' => (int) env('CONDUCTOR_RECYCLE_MB', 0),
     // Only named classes with intentional release() delays. Never suppress exception retries.

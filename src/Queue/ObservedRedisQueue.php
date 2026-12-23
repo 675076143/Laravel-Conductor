@@ -3,6 +3,7 @@
 namespace Robin6750\LaravelConductor\Queue;
 
 use Robin6750\LaravelConductor\ShouldQueueSmart;
+use Robin6750\LaravelConductor\Services\QueueSmartDispatch;
 use Robin6750\LaravelConductor\Services\QueueJobContext;
 use Robin6750\LaravelConductor\Conductor;
 use Illuminate\Notifications\SendQueuedNotifications;
@@ -29,12 +30,18 @@ class ObservedRedisQueue extends RedisQueue implements OrderedQueue
 
     private function smartQueue($job, $queue)
     {
+        if ($job instanceof \Illuminate\Contracts\Queue\ShouldQueue && ($job->chainQueue ?? null) === $queue
+            && in_array($queue, Conductor::SMART_QUEUES, true)) {
+            return QueueSmartDispatch::prepareChainStep($job, $queue);
+        }
         if ($queue === null && $job instanceof CallQueuedListener
             && is_a($job->class, ShouldQueueSmart::class, true)) {
-            return Conductor::prepareWrappedJob($job);
+            return config('conductor.dispatch_middleware')
+                ? QueueSmartDispatch::prepareWrappedJob($job) : Conductor::prepareWrappedJob($job);
         }
         if ($queue === null && $job instanceof SendQueuedNotifications && $job->notification instanceof ShouldQueueSmart) {
-            return Conductor::prepareWrappedJob($job);
+            return config('conductor.dispatch_middleware')
+                ? QueueSmartDispatch::prepareWrappedJob($job) : Conductor::prepareWrappedJob($job);
         }
         return $queue;
     }
@@ -62,7 +69,24 @@ class ObservedRedisQueue extends RedisQueue implements OrderedQueue
 
     public function pop($queue = null)
     {
-        $job = parent::pop($queue);
+        $previous = $this->blockFor;
+        if ($previous === null && $this->getConnectionName() === 'redis'
+            && getenv('SMART_QUEUE_IDLE_POOL') === $queue && in_array($queue, ['high-cpu', 'io'], true)) {
+            $this->blockFor = 2;
+        }
+        try {
+            $job = parent::pop($queue);
+        } finally {
+            $this->blockFor = $previous;
+        }
+        if ($job && $queue === 'io' && $this->getConnectionName() === 'redis'
+            && config('conductor.coroutine_jobs') && IoWorker::eligible($job)) {
+            // Adjust an existing reservation only. Never resurrect an acknowledged message.
+            $this->getConnection()->eval(
+                "return redis.call('zadd', KEYS[1], 'XX', ARGV[1], ARGV[2])",
+                1, $this->getQueue($queue).':reserved', $this->availableAt(180), $job->getReservedJob()
+            );
+        }
         if ($job && isset($job->payload()['ordered_key'])) {
             OrderedQueueMonitor::record($this->getConnection(), json_decode($job->getReservedJob(), true) ?: [], 'running');
         }

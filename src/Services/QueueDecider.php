@@ -4,6 +4,7 @@ namespace Robin6750\LaravelConductor\Services;
 
 use Robin6750\LaravelConductor\Models\JobProfile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 /**
  * QueueDecider Service
@@ -112,5 +113,86 @@ class QueueDecider
             }
         }
         return false;
+    }
+
+    public static function updateJobProfile(
+        string $jobClass,
+        float $duration,
+        int $memoryPeak,
+        bool $success = true
+    ): void {
+        try {
+            JobProfile::recordSample($jobClass, $duration, $memoryPeak, $success);
+
+            // 清除相关的缓存，确保下次获取最新的队列决策
+            $cacheKey = self::cacheKey($jobClass);
+            Cache::forget($cacheKey);
+
+            Log::debug('Job profile updated', [
+                'job_class' => $jobClass,
+                'duration' => $duration,
+                'memory_peak' => $memoryPeak,
+                'success' => $success
+            ]);
+
+        } catch (\Exception $e) {
+            Log::warning('Failed to update job profile', [
+                'job_class' => $jobClass,
+                'error' => $e->getMessage()
+            ]);
+        }
+    }
+
+    /**
+     * 获取所有可用的队列类型
+     *
+     * @return array
+     */
+    public static function getAvailableQueues(): array
+    {
+        return [
+            self::QUEUE_HIGH_MEMORY => '高内存任务 (>300MB)',
+            self::QUEUE_LONG_RUNNING => '长时间运行任务 (>20秒)',
+            self::QUEUE_CRITICAL => '关键任务',
+            self::QUEUE_DEFAULT => '智能默认任务'
+        ];
+    }
+
+    /**
+     * 获取当前配置的阈值
+     *
+     * @return array
+     */
+    public static function getThresholds(): array
+    {
+        return [
+            'memory_threshold_mb' => self::MEMORY_THRESHOLD_MB,
+            'duration_threshold_sec' => self::DURATION_THRESHOLD_SEC,
+            'cache_ttl_minutes' => self::CACHE_TTL_MINUTES
+        ];
+    }
+
+    /**
+     * 预热队列决策缓存
+     * 为常用的 Job 类预先生成队列决策缓存
+     *
+     * @param array $jobClasses
+     * @return void
+     */
+    public static function warmupCache(array $jobClasses = []): void
+    {
+        if (empty($jobClasses)) {
+            // 获取最近活跃的 Job 类
+            $profiles = JobProfile::getActiveProfiles();
+            $jobClasses = $profiles->pluck('job_class')->toArray();
+        }
+
+        foreach ($jobClasses as $jobClass) {
+            self::pickQueue($jobClass);
+        }
+
+        Log::info('Queue decision cache warmed up', [
+            'job_classes_count' => count($jobClasses)
+        ]);
     }
 }

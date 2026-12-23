@@ -313,7 +313,7 @@ Extend `Robin6750\LaravelConductor\CoroutineIoJob`. Return a list of closures cr
 
 This experimental executor uses the Swoole coroutine scheduler. Without Swoole, inside an existing coroutine or at concurrency one, operations run serially. Provide a serial fallback and independent coroutine-aware clients with timeouts. Avoid shared transactions, connections and request state. Blocking calls do not automatically become asynchronous. On failure the executor stops taking new operations, drains those in flight and rethrows. Laravel retries the whole job, so side effects must be idempotent. Ordinary Laravel jobs still run one at a time per process.
 
-#### Concurrent delivery of independent jobs (testing only)
+#### Concurrent delivery of independent jobs
 
 [Why can a mixed job keep its existing `handle()` method?](docs/coroutine-jobs.md#why-can-a-mixed-job-keep-its-existing-handle-method) Follow two jobs as they read from SQL, wait for HTTP and write their results.
 
@@ -323,7 +323,7 @@ While A waits for an HTTP response, the same PHP process can start B, C and D. F
 
 When each HTTP request needs its own retry policy, dispatch one job per request. Implement `Robin6750\LaravelConductor\CoroutineSafe` on each eligible job and keep its synchronous `handle()` method. Each message retains its own UUID, reservation and retry count.
 
-The [experimental worker](docs/coroutine-jobs.md) requires an isolated testing process with Swoole and an explicit opt-in. The marker does not enable concurrent delivery in `conductor:work`. Check every middleware and dependency for shared state before testing.
+With Conductor enabled, the [daemon](docs/coroutine-jobs.md) accepts up to four matching marked jobs per `io` process by default. Set `CONDUCTOR_COROUTINE_SLOTS` to adjust the cap. Use `Robin6750\LaravelConductor\Services\QueueSmartDispatch` for profile routing, chains, batches and staggered dispatch.
 
 ### Preview process changes
 

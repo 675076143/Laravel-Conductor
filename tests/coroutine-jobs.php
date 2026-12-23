@@ -12,6 +12,7 @@ final class StoreStatusProbe implements ShouldQueue, CoroutineSafe
 {
     use Queueable, InteractsWithQueue;
     public int $tries = 3;
+    public ?int $timeout = null;
     public static array $history = [];
     public static array $done = [];
     public static array $failedStores = [];
@@ -41,7 +42,7 @@ final class StoreStatusProbe implements ShouldQueue, CoroutineSafe
                 $request = curl_init('http://127.0.0.1:18771/'.$stage);
                 curl_setopt_array($request, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 2, CURLOPT_PROXY => '']);
                 if (curl_exec($request) !== 'ok') {
-                    throw new RuntimeException('Local HTTP fixture failed');
+                    throw new RuntimeException('Local HTTP fixture failed '.curl_error($request));
                 }
                 if ($stage === 'order' && $attempt <= $this->failUntil) {
                     throw new LogicException('Simulated store error');
@@ -81,11 +82,12 @@ $handler = new class($app) extends Illuminate\Foundation\Exceptions\Handler {
     }
 };
 $app->instance(ExceptionHandler::class, $handler);
-checkOrder(!Conductor::prefersIo(new StoreStatusProbe(1)), 'off by default');
+config(['conductor.coroutine_jobs' => false]);
+checkOrder(!Conductor::prefersIo(new StoreStatusProbe(1)), 'explicit opt-out');
 config(['conductor.coroutine_jobs' => true]);
 $worker = new CoroutineWorker($q, $app['queue.worker']);
 $app->instance('env', 'production');
-checkOrder(!Conductor::prefersIo(new StoreStatusProbe(1)), 'never change production routing in lab');
+checkOrder(Conductor::prefersIo(new StoreStatusProbe(1)), 'production routing');
 try {
     $worker->runOnce(4);
     throw new RuntimeException('Production consumed a test job');
@@ -155,3 +157,34 @@ for ($i = 0; $i < 3; ++$i) {
 checkOrder(StoreStatusProbe::$failedStores === [4] && count(StoreStatusProbe::$history[5]) === 1
     && count($handler->reported) === 4 && $q->size('io') === 0, 'terminal failure isolated');
 echo "Independent Redis retries and failures passed\n";
+
+// Exercise the registered daemon, including a non-matching head and a retry.
+$app->instance('env', 'production');
+$app->instance('log', new class extends Psr\Log\NullLogger {
+    public function driver() { return $this; }
+});
+$daemon = $app['queue.worker'];
+checkOrder($daemon instanceof Robin6750\LaravelConductor\Queue\IoWorker, 'registered daemon');
+$daemon->setCache($cache->store());
+config(['conductor.resource_budget' => false, 'conductor.coroutine_slots' => 4]);
+StoreStatusProbe::$peak = 0;
+OrdinaryJob::$serial = false;
+foreach (range(21, 25) as $id) {
+    $probe = new StoreStatusProbe($id, $id === 22 ? 1 : 0);
+    $probe->timeout = 120;
+    Robin6750\LaravelConductor\Services\QueueSmartDispatch::dispatch($probe);
+}
+Conductor::dispatch(new OrdinaryJob(), 'io');
+$counts = Robin6750\LaravelConductor\Services\QueueSmartDispatch::reconcile();
+checkOrder($counts['io']['real_length'] === 6, 'reconcile reads actual Redis depth');
+$app['events']->listen(Illuminate\Queue\Events\Looping::class, function () use ($daemon, $q) {
+    if (!$q->size('io')) {
+        $daemon->shouldQuit = true;
+    }
+});
+$daemon->daemon('redis', 'io', new Illuminate\Queue\WorkerOptions(sleep: 0, maxTries: 3, maxTime: 8));
+checkOrder(StoreStatusProbe::$peak === 4 && OrdinaryJob::$serial && !$q->size('io'), 'bounded overlap');
+foreach (range(21, 25) as $id) {
+    checkOrder(count(StoreStatusProbe::$history[$id]) === ($id === 22 ? 2 : 1), 'independent daemon retry');
+}
+echo "Registered I/O daemon and smart dispatch passed\n";

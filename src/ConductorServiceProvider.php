@@ -26,6 +26,10 @@ final class ConductorServiceProvider extends ServiceProvider
         if (!config('conductor.enabled')) {
             return;
         }
+        if ($this->app->runningInConsole() && config('conductor.coroutine_jobs')
+            && extension_loaded('swoole') && defined('SWOOLE_HOOK_NATIVE_CURL')) {
+            $this->app->extend('queue.worker', static fn ($worker) => \Robin6750\LaravelConductor\Queue\IoWorker::wrap($worker));
+        }
         $this->commands([Console\Work::class]);
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'conductor');
         if (config('conductor.embedded')) {

@@ -12,6 +12,11 @@ class QueueSnapshotCollector
     private Factory $queues;
     private ?RedisManager $redis = null;
 
+    protected function setting(string $key, mixed $default): mixed
+    {
+        return config('conductor.'.$key, $default);
+    }
+
     public function __construct(Factory $queues)
     {
         $this->queues = $queues;
@@ -20,8 +25,8 @@ class QueueSnapshotCollector
     /** 合并已配置的消费组和 Redis 默认队列，空队列也在预期清单中。 */
     public function inventory(): array
     {
-        $inventory = config('conductor.queues', []);
-        foreach (config('conductor.retired_queues', []) as $connection => $queues) {
+        $inventory = $this->setting('queues', []);
+        foreach ($this->setting('retired_queues', []) as $connection => $queues) {
             $inventory[$connection] = array_merge($inventory[$connection] ?? [], $queues);
         }
         foreach (config('conductor.pools', []) as $defaults) {
@@ -50,7 +55,7 @@ class QueueSnapshotCollector
     {
         if ($this->redis === null) {
             $config = config('database.redis', []);
-            $timeout = config('conductor.redis_timeout_seconds', 2);
+            $timeout = $this->setting('redis_timeout_seconds', 2);
             foreach ($config as $key => &$node) {
                 if (is_array($node) && !in_array($key, ['options', 'clusters'], true)) {
                     $node['timeout'] = $timeout;
@@ -73,7 +78,7 @@ class QueueSnapshotCollector
     public function collect(): array
     {
         $started = hrtime(true);
-        $budget = config('conductor.max_cost_seconds', 10);
+        $budget = $this->setting('max_cost_seconds', 10);
         $snapshotId = (string) Str::uuid();
         $snapshots = [];
         $observed = 0;
@@ -89,8 +94,9 @@ class QueueSnapshotCollector
                     'head_attempt' => null, 'head_blocked_ms' => null,
                     'data_status' => 'unavailable', 'snapshot_complete' => 0,
                 ]);
+                $exception = null;
                 $redis = null;
-                $stateKey = 'conductor:observe:v2:head:' . hash('sha256', $fields['queue_scope'] . ':' . $queue);
+                $stateKey = config('conductor.head_prefix', 'conductor:observe:v2:head:') . hash('sha256', $fields['queue_scope'] . ':' . $queue);
                 try {
                     $settings = config('queue.connections', [])[$connection] ?? [];
                     if (($settings['driver'] ?? null) !== 'redis') {
@@ -144,9 +150,9 @@ LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor
                                 && ($previous['attempt'] ?? null) === $attempt
                                 && isset($previous['since'], $previous['seen'])
                                 && $previous['since'] <= $previous['seen'] && $previous['seen'] <= $at
-                                && $at - $previous['seen'] <= config('conductor.head_max_gap_seconds', 90) * 1000;
+                                && $at - $previous['seen'] <= $this->setting('head_max_gap_seconds', 90) * 1000;
                             $since = $same ? $previous['since'] : $at;
-                            $redis->setex($stateKey, config('conductor.head_ttl_seconds', 300),
+                            $redis->setex($stateKey, $this->setting('head_ttl_seconds', 300),
                                 json_encode(['id' => (string) $id, 'attempt' => $attempt, 'since' => $since, 'seen' => $at], JSON_THROW_ON_ERROR));
                             $fields['head_blocked_ms'] = $at - $since;
                         }
@@ -154,7 +160,8 @@ LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor
                         $fields['snapshot_complete'] = 1;
                         ++$observed;
                     }
-                } catch (\Throwable) {
+                } catch (\Throwable $caught) {
+                    $exception = $caught;
                     $fields['data_status'] = $fields['ready_count'] === null ? 'unavailable' : 'partial';
                     $fields['reason'] = 'collection_failed';
                     try {
@@ -163,6 +170,7 @@ LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor
                         // 后端也无法清理时由 TTL 和采样间隔上限淘汰旧观测。
                     }
                 }
+                $this->write('queue_snapshot', $fields, $exception);
                 $snapshots[] = $fields;
             }
         }
@@ -172,8 +180,13 @@ LUA, 4, $key, $key . ':delayed', $key . ':reserved', \Robin6750\LaravelConductor
             'data_status' => $snapshots && $observed === count($snapshots) ? 'ok' : 'partial',
             'duration_ms' => (int) round((hrtime(true) - $started) / 1000000),
         ];
+        $this->write('queue_observer_snapshot', $observer);
 
         return ['snapshots' => $snapshots, 'observer' => $observer];
     }
 
+    protected function write(string $event, array $fields, ?\Throwable $exception = null): void
+    {
+        // Optional host telemetry sink.
+    }
 }
