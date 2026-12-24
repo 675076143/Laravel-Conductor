@@ -69,11 +69,30 @@ final class Conductor
         return self::prepareJob($job, null);
     }
 
-    public static function batch(array $jobs, string $queue = QueueDecider::QUEUE_DEFAULT): PendingBatch
+    public static function batchQueue(array $jobs): string
     {
-        $batch = new PendingBatch(app(), Collection::wrap($jobs));
+        if (!$jobs || !config('conductor.coroutine_jobs')) {
+            return QueueDecider::QUEUE_DEFAULT;
+        }
         foreach ($jobs as $job) {
-            self::prepareJob($job, $queue);
+            // Nested arrays are chains. Never opt an entire chain into concurrent consumption.
+            if (!$job instanceof CoroutineSafe) {
+                return QueueDecider::QUEUE_DEFAULT;
+            }
+        }
+        return 'io';
+    }
+
+    public static function batch(array $jobs, ?string $queue = null): PendingBatch
+    {
+        $automatic = $queue === null;
+        $queue ??= Conductor::batchQueue($jobs);
+        $batch = new PendingBatch(app(), Collection::wrap($jobs));
+        foreach ($jobs as $entry) {
+            foreach (is_array($entry) ? $entry : [$entry] as $job) {
+                self::prepareJob($job, $queue);
+                QueueJobContext::markSmartDispatch($job, $automatic);
+            }
         }
         return $batch->onConnection('redis')->onQueue($queue);
     }

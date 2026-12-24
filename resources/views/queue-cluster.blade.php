@@ -72,3 +72,35 @@
 @endif
 </section>
 @endif
+
+<h2>协程消费 <small>io 队列 · 最近 {{ $minutes ?? 15 }} 个完整分钟</small></h2>
+@if (empty($metrics['coroutines']))
+<p>暂无符合条件的执行样本。仅统计启用协程的 IO Worker 处理的独立任务。</p>
+@else
+@php
+    $reasonNames = ['empty'=>'无后续任务','mismatch'=>'队头不匹配','budget'=>'资源限制','limit'=>'并发上限为 1','driver'=>'队列驱动','reservation'=>'领取异常'];
+@endphp
+<div style="overflow-x:auto">
+<table style="white-space:nowrap;width:100%">
+<thead><tr><th>Job</th><th>协程 / 串行</th><th>协程命中率</th><th>实际重叠 / 调度批次</th><th>平均每批</th><th>单进程峰值</th><th>槽位填充率</th><th>串行原因</th></tr></thead>
+<tbody>
+@foreach ($metrics['coroutines'] as $class => $io)
+@php
+    $attempts = $io['scheduled'] + $io['serial'];
+    $hit = round(100 * $io['scheduled'] / max(1, $attempts), 1);
+@endphp
+<tr>
+<td title="{{ $class }}">{{ class_basename($class) }}</td>
+<td>{{ $io['scheduled'] }} / {{ $io['serial'] }}</td>
+<td><meter min="0" max="100" value="{{ $hit }}" style="width:64px;vertical-align:middle"></meter> {{ $hit }}%</td>
+<td>{{ $io['parallel'] }} / {{ $io['batches'] }}</td>
+<td>{{ $io['batches'] ? round($io['scheduled'] / $io['batches'], 2) : '—' }}</td>
+<td>{{ $io['peak'] ?: '—' }}</td>
+<td>{{ round(100 * $attempts / max(1, $io['slots']), 1) }}%</td>
+<td>@forelse ($io['reasons'] as $reason => $count){{ $reasonNames[$reason] ?? $reason }} {{ $count }}{{ $loop->last ? '' : ' · ' }}@empty — @endforelse</td>
+</tr>
+@endforeach
+</tbody></table>
+</div>
+<small>按执行尝试统计，含重试。命中表示进入协程调度器，重叠表示同一进程内同时有多个未完成的任务。槽位填充率按领取数与可用槽位计算，包含串行回退。</small>
+@endif

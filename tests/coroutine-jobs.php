@@ -188,3 +188,29 @@ foreach (range(21, 25) as $id) {
     checkOrder(count(StoreStatusProbe::$history[$id]) === ($id === 22 ? 2 : 1), 'independent daemon retry');
 }
 echo "Registered I/O daemon and smart dispatch passed\n";
+
+$report = app(Robin6750\LaravelConductor\Services\QueuePanelMetrics::class)->report(time() + 60);
+$row = $report['coroutines'][StoreStatusProbe::class];
+checkOrder($row['peak'] === 4 && $row['parallel'] === 1 && $row['scheduled'] === 4, 'actual overlap');
+checkOrder($row['serial'] === 2 && $row['reasons']['mismatch'] === 1
+    && $row['reasons']['empty'] === 1, 'fallback reasons');
+$html = view('conductor::queue-cluster', ['metrics' => $report, 'fleet' => [], 'minutes' => 15])->render();
+checkOrder(str_contains($html, '66.7%') && str_contains($html, '队头不匹配'), 'coroutine panel');
+
+final class BatchProbe implements ShouldQueue, CoroutineSafe
+{
+    use Queueable, Illuminate\Bus\Batchable;
+    public int $timeout = 20;
+}
+foreach ([Conductor::class, Robin6750\LaravelConductor\Services\QueueSmartDispatch::class] as $dispatcher) {
+    $jobs = [new BatchProbe(), new BatchProbe()];
+    $batch = $dispatcher::batch($jobs);
+    checkOrder($batch->options['queue'] === 'io' && $jobs[1]->queue === 'io', 'marked batch');
+    checkOrder($dispatcher::batch([new BatchProbe()], 'critical')->options['queue'] === 'critical', 'explicit');
+    checkOrder($dispatcher::batch([new BatchProbe(), new ExampleTask('plain')])->options['queue'] === 'smart-default', 'mixed batch');
+    config(['conductor.coroutine_jobs' => false]);
+    checkOrder($dispatcher::batch([new BatchProbe()])->options['queue'] === 'smart-default', 'disabled');
+    config(['conductor.coroutine_jobs' => true]);
+}
+checkOrder(Conductor::batchQueue([[new BatchProbe()]]) === 'smart-default', 'chain routing');
+echo "Batch routing and coroutine panel passed\n";

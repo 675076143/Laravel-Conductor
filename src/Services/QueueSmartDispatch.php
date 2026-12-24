@@ -133,8 +133,10 @@ class QueueSmartDispatch
     }
 
     /** Laravel batches share one destination and retain their original callbacks and failure policy. */
-    public static function batch(array $jobs, string $queue = QueueDecider::QUEUE_DEFAULT): PendingBatch
+    public static function batch(array $jobs, ?string $queue = null): PendingBatch
     {
+        $automatic = $queue === null;
+        $queue ??= Conductor::batchQueue($jobs);
         if (!in_array($queue, self::SMART_QUEUES, true)) {
             throw new \InvalidArgumentException('Batch destination must be a SmartQueue pool');
         }
@@ -154,8 +156,8 @@ class QueueSmartDispatch
                 $job->onQueue($queue);
                 if ($index !== 0) {
                     self::wrapJobWithMiddleware($job);
-                    QueueJobContext::markSmartDispatch($job, false);
                 }
+                QueueJobContext::markSmartDispatch($job, $automatic);
             }
         }
         return $batch->onQueue($queue);

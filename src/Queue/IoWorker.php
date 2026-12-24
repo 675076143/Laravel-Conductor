@@ -4,6 +4,7 @@ namespace Robin6750\LaravelConductor\Queue;
 
 use Robin6750\LaravelConductor\Services\QueueContainerUsage;
 use Robin6750\LaravelConductor\Services\WorkerBudget;
+use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 
 use Illuminate\Queue\CallQueuedHandler;
 use Illuminate\Queue\Jobs\RedisJob;
@@ -50,37 +51,46 @@ final class IoWorker extends Worker
             return parent::runJob($job, $connectionName, $options);
         }
 
-        $pooled = PoolRuntime::supports($job->payload()['data']['commandName']);
+        $class = $job->payload()['data']['commandName'];
+        $pooled = PoolRuntime::supports($class);
         $pending = [$job];
         $limit = max(1, min(32, (int) config('conductor.coroutine_slots', 4)));
         if ($pooled) {
             $limit = min($limit, max(1, (int) config('conductor.connection_pools.redis', 4)));
         }
+        $configured = $limit;
         if (config('conductor.resource_budget')) {
             $limit = (new WorkerBudget())->ioLimit($limit, QueueContainerUsage::sample());
         }
+        $reason = $limit < $configured ? 'budget' : 'limit';
         try {
-            while (count($pending) < $limit && !$this->shouldQuit && ($peer = $this->reservePeer($job))) {
+            while (count($pending) < $limit && !$this->shouldQuit && ($peer = $this->reservePeer($job, $reason))) {
                 $pending[] = $peer;
             }
         } catch (\Throwable $error) {
+            $reason = 'reservation';
             report($error);
         }
         if (!$pooled && count($pending) === 1) {
+            $this->observe($class, 1, 0, $limit, $reason);
             return parent::runJob($job, $connectionName, $options);
         }
 
+        $size = count($pending);
+        $active = $peak = 0;
         // All reservations share one process deadline. Never target an acknowledged job.
         $flags = Runtime::getHookFlags();
         $deadline = hrtime(true) + $job->timeout() * 1e9;
         $scheduler = new Scheduler();
         $scheduler->set(['hook_flags' => SWOOLE_HOOK_NATIVE_CURL | ($pooled ? SWOOLE_HOOK_TCP : 0)]);
         foreach ($pending as $index => $delivery) {
-            $scheduler->add(function () use ($index, $delivery, &$pending, $deadline, $options, $pooled) {
+            $scheduler->add(function () use ($index, $delivery, &$pending, $deadline, $options, $pooled, &$active, &$peak) {
+                $peak = max($peak, ++$active);
                 try {
                     $run = fn () => parent::runJob($delivery, 'redis', $options);
                     $pooled ? JobScope::run($run) : $run();
                 } finally {
+                    --$active;
                     unset($pending[$index]);
                     if ($pending) {
                         $this->registerTimeoutHandler(reset($pending), $options);
@@ -103,6 +113,20 @@ final class IoWorker extends Worker
         } finally {
             Runtime::setHookFlags($flags);
         }
+        $this->observe($class, $size, $peak, $limit, 'scheduled');
+    }
+
+    private function observe(string $class, int $size, int $peak, int $limit, string $reason): void
+    {
+        try {
+            app(QueuePanelMetrics::class)->record('io_sample', [
+                'mode' => 'async', 'connection' => 'redis', 'queue' => 'io', 'job_name' => $class,
+                'event_at_ms' => (int) (microtime(true) * 1000),
+                'sample' => "$reason,$size,$peak,$limit",
+            ]);
+        } catch (\Throwable) {
+            // Telemetry must never change acknowledgement or retry behaviour.
+        }
     }
 
     public static function eligible(RedisJob $job): bool
@@ -115,11 +139,12 @@ final class IoWorker extends Worker
             && str_starts_with($payload['data']['command'] ?? '', 'O:'.strlen($class).':"'.$class.'":');
     }
 
-    private function reservePeer(RedisJob $first): ?RedisJob
+    private function reservePeer(RedisJob $first, string &$reason): ?RedisJob
     {
         // Check and reserve atomically. Never pop and release a non-matching head.
         $queue = $this->manager->connection('redis');
         if (!$queue instanceof ObservedRedisQueue) {
+            $reason = 'driver';
             return null;
         }
         $key = $queue->getQueue('io');
@@ -130,12 +155,16 @@ if not raw then return {} end
 local p = cjson.decode(raw)
 if p.ordered_key or p.job ~= ARGV[2] or p.timeout ~= tonumber(ARGV[5]) or not p.data
     or p.data.commandName ~= ARGV[3] or type(p.data.command) ~= 'string'
-    or string.sub(p.data.command, 1, #ARGV[4]) ~= ARGV[4] then return {} end
+    or string.sub(p.data.command, 1, #ARGV[4]) ~= ARGV[4] then return {'mismatch'} end
 
 LUA;
         $pair = $queue->getConnection()->eval($guard.LuaScripts::pop(), 3,
             $key, $key.':reserved', $key.':notify', time() + 180, $first->getName(),
             $class, 'O:'.strlen($class).':"'.$class.'":', $first->timeout());
-        return $pair ? new RedisJob(app(), $queue, $pair[0], $pair[1], 'redis', 'io') : null;
+        if (!$pair || count($pair) === 1) {
+            $reason = $pair ? 'mismatch' : 'empty';
+            return null;
+        }
+        return new RedisJob(app(), $queue, $pair[0], $pair[1], 'redis', 'io');
     }
 }

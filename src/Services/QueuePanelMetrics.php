@@ -8,6 +8,7 @@ final class QueuePanelMetrics
 {
     public const WINDOWS = [5, 15, 30, 60];
     private const EVENTS = [
+        'io_sample' => 'io_sample',
         'queue_job_enqueued' => 'in', 'queue_job_started' => 'started',
         'queue_job_finished' => 'done', 'queue_job_failed' => 'failed', 'queue_job_released' => 'released',
     ];
@@ -47,6 +48,13 @@ final class QueuePanelMetrics
             }
             $prefix = $connection . '|' . $queue . '|' . $job . '|';
             $keys = [$prefix . $type];
+            if ($type === 'io_sample') {
+                $sample = $fields['sample'] ?? '';
+                if (!preg_match('/^(scheduled|empty|mismatch|budget|limit|reservation|driver),[0-9]{1,2},[0-9]{1,2},[0-9]{1,2}$/D', $sample)) {
+                    return;
+                }
+                $keys = [$prefix.'io_sample:'.$sample];
+            }
             if ($type === 'in' && in_array($fields['smart_route'] ?? null, ['auto', 'explicit'], true)) {
                 $keys[] = $prefix.'smart_route:'.$fields['smart_route'];
             }
@@ -124,7 +132,7 @@ LUA, 2, $minuteKey, $minuteKey . ':memory', $memoryField, $sample, ...$keys);
         $leaders = [];
         $partial = false;
         $missing = 0;
-        $groups = $trend = $routes = [];
+        $groups = $trend = $routes = $coroutines = [];
         $overflow = 0;
         $combined = false;
         $redis = Redis::connection(config('conductor.metrics_connection'));
@@ -154,6 +162,10 @@ LUA, 2, $minuteKey, $minuteKey . ':memory', $memoryField, $sample, ...$keys);
                     $combined = true;
                 }
                 $dimension = explode(':', $column, 2);
+                if ($dimension[0] === 'io_sample') {
+                    self::mergeSample($coroutines, $job, $dimension[1], (int) $count);
+                    continue;
+                }
                 if ($dimension[0] === 'smart_route') {
                     if ($scope !== '(其余队列)' && $labelJob !== '(其余 Job)') {
                         $routes[$job][$scope] ??= ['auto' => 0, 'explicit' => 0];
@@ -183,13 +195,34 @@ LUA, 2, $minuteKey, $minuteKey . ':memory', $memoryField, $sample, ...$keys);
                 }
             }
             if (in_array($age, $windows, true)) {
-                yield $age => compact('routes', 'overflow', 'combined', 'end', 'missing') + [
+                yield $age => compact('coroutines', 'routes', 'overflow', 'combined', 'end', 'missing') + [
                     'tail' => self::tail($groups),
                     'groups' => self::summarize($groups),
                     'trend' => array_reverse($trend, true),
                     'memory' => $leaders === null ? null : compact('leaders', 'partial'),
                 ];
             }
+        }
+    }
+
+    private static function mergeSample(array &$rows, string $job, string $sample, int $count): void
+    {
+        if (!isset($rows[$job]) && count($rows) >= 100) {
+            $job = '(其他)';
+        }
+        [$reason, $size, $peak, $slots] = explode(',', $sample);
+        $rows[$job] ??= ['scheduled' => 0, 'serial' => 0, 'batches' => 0, 'parallel' => 0,
+            'slots' => 0, 'peak' => 0, 'reasons' => []];
+        $row = &$rows[$job];
+        $row['slots'] += $slots * $count;
+        if ($reason === 'scheduled') {
+            $row['scheduled'] += $size * $count;
+            $row['batches'] += $count;
+            $row['parallel'] += $peak > 1 ? $count : 0;
+            $row['peak'] = max($row['peak'], (int) $peak);
+        } else {
+            $row['serial'] += $count;
+            $row['reasons'][$reason] = ($row['reasons'][$reason] ?? 0) + $count;
         }
     }
 

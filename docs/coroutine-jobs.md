@@ -226,3 +226,9 @@ The suite compares serial and four-slot processing, checks individual UUIDs, ret
 - Each marked message has a fresh handler resolver. Global helpers, facades, event listeners and PHP statics remain process-wide. Avoid shared mutable request, transaction, auth or tenant state. Process CPU and heap deltas are suppressed during coroutine execution.
 - The worker calls Laravel's process method. It does not implement daemon signals, independent hard timeouts, lease renewal or per-slot memory recycling. Keep HTTP timeouts and the whole processing window below Redis retry_after. A crash after an external write can replay it, so require idempotency.
 - Do not mark an existing job for deployment until the real HTTP middleware, database usage and downstream retry behavior have passed isolation tests.
+
+## Batch routing and observed concurrency
+
+With coroutine jobs enabled, a nonempty flat batch of `CoroutineSafe` jobs goes to `io` when you omit the queue. Mixed batches and nested chains keep the default queue. An explicit queue always wins. Laravel still manages batch completion and per-job retries.
+
+The cluster dashboard counts eligible attempts, including retries, in closed minutes. A scheduler hit means the job entered Swoole. An overlapping batch had at least two unfinished jobs in one process at the same time. Slot fill divides reserved jobs by available slots across decisions, including serial fallbacks. Check the fallback reasons before raising concurrency. A process that dies before reporting its scheduled batch leaves no sample.
