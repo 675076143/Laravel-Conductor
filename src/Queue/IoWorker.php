@@ -3,7 +3,7 @@
 namespace Robin6750\LaravelConductor\Queue;
 
 use Robin6750\LaravelConductor\Services\QueueContainerUsage;
-use Robin6750\LaravelConductor\Services\WorkerBudget;
+use Robin6750\LaravelConductor\Services\CoroutineBudget;
 use Robin6750\LaravelConductor\Services\QueuePanelMetrics;
 
 use Illuminate\Queue\CallQueuedHandler;
@@ -58,11 +58,10 @@ final class IoWorker extends Worker
         if ($pooled) {
             $limit = min($limit, max(1, (int) config('conductor.connection_pools.redis', 4)));
         }
-        $configured = $limit;
-        if (config('conductor.resource_budget')) {
-            $limit = (new WorkerBudget())->ioLimit($limit, QueueContainerUsage::sample());
+        $reason = 'limit';
+        if ($limit > 1 && CoroutineBudget::enabled()) {
+            [$limit, $reason] = CoroutineBudget::decide($limit, QueueContainerUsage::sample());
         }
-        $reason = $limit < $configured ? 'budget' : 'limit';
         try {
             while (count($pending) < $limit && !$this->shouldQuit && ($peer = $this->reservePeer($job, $reason))) {
                 $pending[] = $peer;

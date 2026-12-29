@@ -197,6 +197,20 @@ checkOrder($row['serial'] === 2 && $row['reasons']['mismatch'] === 1
 $html = view('conductor::queue-cluster', ['metrics' => $report, 'fleet' => [], 'minutes' => 15])->render();
 checkOrder(str_contains($html, '66.7%') && str_contains($html, '队头不匹配'), 'coroutine panel');
 
+$metrics = app(Robin6750\LaravelConductor\Services\QueuePanelMetrics::class);
+foreach (['cpu_pressure', 'memory_pressure', 'cpu_missing', 'memory_missing', 'budget', 'unknown'] as $why) {
+    $metrics->record('io_sample', [
+        'mode' => 'async', 'connection' => 'redis', 'queue' => 'io', 'job_name' => 'BudgetProbe',
+        'event_at_ms' => (int) (microtime(true) * 1000), 'sample' => "$why,1,0,1",
+    ]);
+}
+$report = $metrics->report(time() + 60);
+checkOrder($report['coroutines']['BudgetProbe']['serial'] === 5, 'bounded reasons incl legacy');
+$html = view('conductor::queue-cluster', ['metrics' => $report, 'fleet' => [], 'minutes' => 15])->render();
+foreach (['CPU 余量不足', '内存余量不足', 'CPU 采样缺失', '内存采样缺失', '资源限制（旧版）'] as $label) {
+    checkOrder(str_contains($html, $label.' 1'), $label);
+}
+
 final class BatchProbe implements ShouldQueue, CoroutineSafe
 {
     use Queueable, Illuminate\Bus\Batchable;

@@ -27,14 +27,10 @@ final class WorkerBudget
         return max(0, (int) $slots);
     }
 
+    /** @deprecated Use CoroutineBudget::decide() to get the limiting reason too. */
     public function ioLimit(int $limit, array $usage): int
     {
-        $slots = $this->slots($usage);
-        return match ($slots) {
-            0 => 1,
-            1 => max(1, intdiv($limit, 2)),
-            default => $limit,
-        };
+        return CoroutineBudget::decide($limit, $usage)[0];
     }
 
     public function keepWarm(array $counts, array $target, int $now): array

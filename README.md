@@ -303,7 +303,8 @@ These features default to off. Merge new keys into published `config/conductor.p
 | `CONDUCTOR_RESOURCE_PROFILES=true` | Shows one sample from the last hour per identifier. Each process writes at most once per minute per identifier to Redis. Requires `getrusage`. CPU includes nested calls, off-CPU time includes scheduling delays, and memory is the signed PHP heap change. |
 | `CONDUCTOR_RESOURCE_BUDGET=true` | Staggers elastic managers by 0–2 seconds. Estimates new slots using 0.1 cores and 128 MiB per worker below 85% CPU and 75% memory. Keeps minimums and adds 30 seconds of warm retention before normal scale-down. |
 | `CONDUCTOR_ISOLATE_HIGH_MEMORY=true` | Adds `--max-jobs=1` to managed `high-memory` workers. Reduces retained memory at the cost of more starts. |
-| `CONDUCTOR_IO_CONCURRENCY=4` | Allows four concurrent operations inside each `CoroutineIoJob` on `io`, capped at 32. A tight resource budget halves concurrency or forces serial execution. |
+| `CONDUCTOR_IO_CONCURRENCY=4` | Allows four concurrent operations inside each `CoroutineIoJob` on `io`, capped at 32. |
+| `CONDUCTOR_COROUTINE_BUDGET=true` | Defaults to the worker budget switch. For both coroutine modes, each extra slot reserves 0.01 cores and 16 MiB below 85% CPU and 75% memory. Tune `CONDUCTOR_COROUTINE_RESERVE_CORES` and `CONDUCTOR_COROUTINE_RESERVE_MB`. Missing usage for a known quota forces serial execution. The dashboard distinguishes missing samples from CPU and memory pressure for independent jobs. |
 
 Tune `worker_reserve_cores`, `worker_reserve_mb` and `shrink_grace_seconds` in configuration. Dimensions without quotas are skipped. Admission estimates cannot prevent OOMs. Embedded middleware can wrap execution with `JobResources::start()` and `JobResources::finish($start, $identifier)`.
 

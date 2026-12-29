@@ -50,7 +50,7 @@ final class QueuePanelMetrics
             $keys = [$prefix . $type];
             if ($type === 'io_sample') {
                 $sample = $fields['sample'] ?? '';
-                if (!preg_match('/^(scheduled|empty|mismatch|budget|limit|reservation|driver),[0-9]{1,2},[0-9]{1,2},[0-9]{1,2}$/D', $sample)) {
+                if (!preg_match('/^(scheduled|empty|mismatch|budget|cpu_missing|memory_missing|cpu_pressure|memory_pressure|limit|reservation|driver),[0-9]{1,2},[0-9]{1,2},[0-9]{1,2}$/D', $sample)) {
                     return;
                 }
                 $keys = [$prefix.'io_sample:'.$sample];

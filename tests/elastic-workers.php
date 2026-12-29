@@ -81,5 +81,16 @@ config(['conductor.isolate_high_memory' => true]);
 checkOrder(in_array('--max-jobs=1', WorkerPlan::command('high-memory'), true), 'high-memory exits after one');
 checkOrder(!in_array('--max-jobs=1', WorkerPlan::command('io'), true), 'keep IO warm');
 config(['conductor.isolate_high_memory' => false]);
-checkOrder($budget->ioLimit(8, ['limit' => 1024, 'memory' => 600]) === 4, 'reduce I/O near ceiling');
+checkOrder($budget->ioLimit(8, ['limit' => 1024, 'memory' => 600]) === 8, 'I/O slots cost less than workers');
 checkOrder($budget->ioLimit(8, ['limit' => 1024, 'memory' => 900]) === 1, 'serial I/O under pressure');
+
+$decide = [Robin6750\LaravelConductor\Services\CoroutineBudget::class, 'decide'];
+checkOrder($decide(4, ['cores'=>2, 'cpu'=>1.65]) === [4, 'limit'], 'no new worker but four lightweight operations');
+checkOrder($decide(8, ['cores'=>2, 'cpu'=>1.68]) === [3, 'cpu_pressure'], 'CPU partial allowance');
+checkOrder($decide(8, ['cores'=>2, 'cpu'=>1.71]) === [1, 'cpu_pressure'], 'CPU ceiling');
+checkOrder($decide(8, ['limit'=>1024, 'memory'=>760]) === [1, 'memory_pressure'], 'memory ceiling');
+checkOrder($decide(8, ['limit'=>1024, 'memory'=>752, 'cores'=>2, 'cpu'=>1.67]) === [2, 'memory_pressure'], 'tightest bound');
+checkOrder($decide(8, ['cores'=>2]) === [1, 'cpu_missing'], 'CPU baseline unavailable');
+checkOrder($decide(8, ['limit'=>1024]) === [1, 'memory_missing'], 'memory missing');
+checkOrder($decide(64, []) === [32, 'limit'], 'no quota still respects hard cap');
+checkOrder($decide(1, ['cores'=>2]) === [1, 'limit'], 'configured serial');

@@ -37,6 +37,10 @@ return [
     'panel_metrics' => true,
     'resource_profiles' => env('CONDUCTOR_RESOURCE_PROFILES', false),
     'resource_budget' => env('CONDUCTOR_RESOURCE_BUDGET', false),
+    // Null inherits resource_budget for existing installations.
+    'coroutine_budget' => env('CONDUCTOR_COROUTINE_BUDGET'),
+    'coroutine_reserve_cores' => env('CONDUCTOR_COROUTINE_RESERVE_CORES', 0.01),
+    'coroutine_reserve_mb' => env('CONDUCTOR_COROUTINE_RESERVE_MB', 16),
     'worker_reserve_mb' => 128,
     'worker_reserve_cores' => 0.1,
     'shrink_grace_seconds' => 30,

@@ -78,7 +78,10 @@
 <p>暂无符合条件的执行样本。仅统计启用协程的 IO Worker 处理的独立任务。</p>
 @else
 @php
-    $reasonNames = ['empty'=>'无后续任务','mismatch'=>'队头不匹配','budget'=>'资源限制','limit'=>'并发上限为 1','driver'=>'队列驱动','reservation'=>'领取异常'];
+    $reasonNames = ['empty'=>'无后续任务','mismatch'=>'队头不匹配','budget'=>'资源限制（旧版）',
+        'cpu_missing'=>'CPU 采样缺失','memory_missing'=>'内存采样缺失',
+        'cpu_pressure'=>'CPU 余量不足','memory_pressure'=>'内存余量不足',
+        'limit'=>'并发上限为 1','driver'=>'队列驱动','reservation'=>'领取异常'];
 @endphp
 <div style="overflow-x:auto">
 <table style="white-space:nowrap;width:100%">

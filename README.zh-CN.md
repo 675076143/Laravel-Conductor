@@ -359,7 +359,8 @@ php artisan conductor:work
 | `CONDUCTOR_RESOURCE_PROFILES=true` | 画像页展示一小时内的单次样本。每个进程对同一标识每分钟最多写一次 Redis。需要 `getrusage`。CPU 含同步子调用，非 CPU 时间包含等待与调度，内存为 PHP 堆净变化。 |
 | `CONDUCTOR_RESOURCE_BUDGET=true` | 弹性管理器启动错开 0–2 秒。在 CPU 配额 85% 和内存上限 75% 以内，按每个新进程 0.1 核、128 MiB 预留估算可新增数量。保留下限，正常缩容前额外保温 30 秒。 |
 | `CONDUCTOR_ISOLATE_HIGH_MEMORY=true` | 管理器给 `high-memory` 增加 `--max-jobs=1`。降低跨任务内存残留，但会增加启动开销。 |
-| `CONDUCTOR_IO_CONCURRENCY=4` | 仅针对 `io` 上的 `CoroutineIoJob`。每个任务最多并行 4 个独立操作，硬上限 32。资源预算不足时减半或串行。 |
+| `CONDUCTOR_IO_CONCURRENCY=4` | 仅针对 `io` 上的 `CoroutineIoJob`。每个任务最多并行 4 个独立操作，硬上限 32。 |
+| `CONDUCTOR_COROUTINE_BUDGET=true` | 未配置时沿用进程预算开关。两种协程模式在 CPU 85%、内存 75% 以内，每个额外并发位预留 0.01 核、16 MiB，可调整 `CONDUCTOR_COROUTINE_RESERVE_CORES` 和 `CONDUCTOR_COROUTINE_RESERVE_MB`。有配额但缺用量时串行。独立 Job 的面板分别显示 CPU、内存余量不足或采样缺失。 |
 
 `worker_reserve_cores`、`worker_reserve_mb` 和 `shrink_grace_seconds` 可手动调整。缺少配额时跳过对应维度。预算只控制新增进程，无法保证不发生 OOM。嵌入模式自有中间件可用 `JobResources::start()` 和 `JobResources::finish($start, $identifier)` 包围业务执行。
 
