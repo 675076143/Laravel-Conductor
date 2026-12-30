@@ -33,13 +33,15 @@ final class ConductorServiceProvider extends ServiceProvider
         }
         $this->commands([Console\Work::class]);
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'conductor');
+        if (!config('conductor.embedded') || config('conductor.managed_snapshots')) {
+            $this->commands([ObserveQueueSnapshot::class]);
+        }
         if (config('conductor.embedded')) {
             return;
         }
         if (config('conductor.profile_table') === 'conductor_job_profiles') {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         }
-        $this->commands([ObserveQueueSnapshot::class]);
         if (!$this->app->routesAreCached()) {
             Route::prefix(config('conductor.path'))->name(config('conductor.route_name').'.')->group(function () {
                 Route::get('metrics', MetricsController::class)->middleware(config('conductor.metrics_middleware'))->name('metrics');

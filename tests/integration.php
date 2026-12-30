@@ -471,3 +471,4 @@ try {
     checkOrder(str_contains($e->getMessage(), 'Enable Conductor'), 'disabled guard');
 }
 echo "Conductor integration passed\n";
+(static function () { require __DIR__."/snapshot-process.php"; })();

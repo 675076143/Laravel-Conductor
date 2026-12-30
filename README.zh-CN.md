@@ -143,7 +143,9 @@ php artisan queue:work redis --queue=critical,smart-default,io,high-cpu,high-mem
 
 在应用的 `AuthServiceProvider` 中定义 `viewConductor` 和 `retryConductor` 两个 Gate。默认情况下，访问面板需要登录并具有查看权限。仅向可信的运维人员授予重试权限。
 
-在 `App\Console\Kernel` 的 `schedule` 方法中注册快照命令。多节点调度需要共享支持原子锁的缓存，确保整个集群每分钟只采集一次。
+使用 `conductor:work` 时，在所有管理进程上设置 `CONDUCTOR_MANAGED_SNAPSHOTS=true`，移除下方定时采集。共享 Redis 缓存和面板前缀的管理进程每分钟竞争一次，获胜者在每分钟前 15 秒内启动独立的 Artisan 子进程。采集超过 40 秒会终止，失败后下一分钟再试。至少保留一个管理进程。已有项目默认沿用定时调度。
+
+使用定时调度时，在 `App\Console\Kernel` 的 `schedule` 方法中注册快照命令。多节点调度需要共享支持原子锁的缓存，确保整个集群每分钟只采集一次。
 
 ```php
 $schedule->command('conductor:snapshot')
@@ -321,7 +323,7 @@ Conductor 通过消费者心跳汇总各 Pod 的进程数，并使用最近 15 �
 
 ### 运行动态进程池
 
-在采集器和消费者上同时开启 `CONDUCTOR_ELASTIC=true`，启用面板采样，每分钟执行一次 `conductor:snapshot`。同一集群共享 Redis 缓存和队列前缀。每个 Pod 使用唯一的主机名和 `smart-worker` 容器名。先停用原有的六组消费者，再运行以下命令。
+在采集器和消费者上同时开启 `CONDUCTOR_ELASTIC=true`，启用面板采样，在托管采集和定时调度中选择一种。同一集群共享 Redis 缓存和队列前缀。每个 Pod 使用唯一的主机名和 `smart-worker` 容器名。先停用原有的六组消费者，再运行以下命令。
 
 ```shell
 php artisan conductor:work

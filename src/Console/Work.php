@@ -4,6 +4,7 @@ namespace Robin6750\LaravelConductor\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\Queue\Worker;
+use Robin6750\LaravelConductor\Services\SnapshotProcess;
 use Robin6750\LaravelConductor\Services\QueueFleet;
 use Robin6750\LaravelConductor\Services\QueueContainerUsage;
 use Robin6750\LaravelConductor\Services\WorkerPlan;
@@ -46,6 +47,7 @@ final class Work extends Command
         foreach ([SIGINT, SIGTERM, SIGQUIT] as $signal) {
             pcntl_signal($signal, function () { $this->stopping = true; });
         }
+        $collector = config('conductor.managed_snapshots') ? new SnapshotProcess() : null;
         $heartbeat = $next = 0;
         if (!$fixed && config('conductor.resource_budget', false)) {
             $this->budget = new WorkerBudget();
@@ -60,6 +62,9 @@ final class Work extends Command
                 if ($now >= $heartbeat || $this->exited) {
                     $this->heartbeat();
                     $heartbeat = $now + 15;
+                }
+                if (!$this->stopping && ($warning = $collector?->tick($now)) !== null) {
+                    $this->warn($warning);
                 }
                 if ($now >= $next) {
                     $next = $now + 3;
@@ -94,6 +99,7 @@ final class Work extends Command
             foreach (array_keys($this->children) as $pid) {
                 $this->drain($pid);
             }
+            $collector?->stop();
             while ($this->children) {
                 $this->reap(time());
                 usleep(250000);

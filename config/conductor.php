@@ -35,6 +35,7 @@ return [
     'pod_uid' => env('POD_UID'),
     'failed_minutes' => 10080,
     'panel_metrics' => true,
+    'managed_snapshots' => env('CONDUCTOR_MANAGED_SNAPSHOTS', false),
     'resource_profiles' => env('CONDUCTOR_RESOURCE_PROFILES', false),
     'resource_budget' => env('CONDUCTOR_RESOURCE_BUDGET', false),
     // Null inherits resource_budget for existing installations.

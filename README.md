@@ -112,7 +112,9 @@ This worker runs one job at a time. In production, run separate workers where is
 
 Define the `viewConductor` and `retryConductor` gates in `AuthServiceProvider`. Viewing requires authentication and authorization by default. Restrict retries to trusted operators.
 
-Schedule snapshots in `App\Console\Kernel::schedule`. Share a cache that supports atomic locks across scheduler nodes so the cluster takes one snapshot per minute.
+With `conductor:work`, set `CONDUCTOR_MANAGED_SNAPSHOTS=true` on all managers and remove the scheduled snapshot below. Managers sharing a Redis cache and panel prefix compete once per minute. The winner starts a separate Artisan process within the first 15 seconds of the minute. It times out after 40 seconds. A failed sample is retried next minute. Keep at least one manager running. Existing installations default to scheduler mode.
+
+For scheduler mode, schedule snapshots in `App\Console\Kernel::schedule`. Share a cache that supports atomic locks across scheduler nodes so the cluster takes one snapshot per minute.
 
 ```php
 $schedule->command('conductor:snapshot')
@@ -264,7 +266,7 @@ A floor of eight raises an automatic target of four to eight. If demand grows to
 
 ### Elastic worker pools
 
-Enable `CONDUCTOR_ELASTIC=true` on collectors and workers. Enable dashboard sampling and run `conductor:snapshot` every minute. Share Redis cache and queue prefixes across the cluster. Assign a unique hostname per pod and name the container `smart-worker`. Stop the previous worker groups before starting the manager.
+Enable `CONDUCTOR_ELASTIC=true` on collectors and workers. Enable dashboard sampling and choose managed snapshots or the scheduler. Share Redis cache and queue prefixes across the cluster. Assign a unique hostname per pod and name the container `smart-worker`. Stop the previous worker groups before starting the manager.
 
 ```shell
 php artisan conductor:work
